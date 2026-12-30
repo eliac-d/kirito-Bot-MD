@@ -6,6 +6,7 @@ export const sadCommand = {
         sad: {
             name: 'sad',
             alias: ['sad', 'triste'],
+            libre: true,
             run: async (m, ctx) => runReaction('sad', m, ctx)
         }
     }

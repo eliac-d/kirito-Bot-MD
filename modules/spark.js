@@ -1,60 +1,115 @@
-/*import { promises as fsPromises, existsSync, mkdirSync } from 'fs';
+import { promises as fsPromises, existsSync, mkdirSync } from 'fs'
+import { randomBytes } from 'crypto'
 
-let db = null;
-const dbPath = './database';
-const filePath = './database/actividad.json';
+const dbPath = './database'
+const filePath = './database/actividad.json'
+const INTERVALO_GUARDADO = 30000
 
-let isSaving = false;
-let writeQueue = Promise.resolve();
+const estado = globalThis.__actividadEstado || (globalThis.__actividadEstado = {
+    db: null,
+    cargando: null,
+    sucio: false,
+    guardando: false,
+    timer: null
+})
 
-async function loadDatabase() {
-    if (db) return db;
+async function limpiarTemporales() {
     try {
-        if (!existsSync(dbPath)) {
-            mkdirSync(dbPath, { recursive: true });
+        const archivos = await fsPromises.readdir(dbPath)
+
+        for (const archivo of archivos) {
+            if (/^actividad\.json\..*tmp$/.test(archivo)) {
+                await fsPromises.unlink(`${dbPath}/${archivo}`).catch(() => {})
+            }
         }
-        if (existsSync(filePath)) {
-            const fileData = await fsPromises.readFile(filePath, 'utf-8');
-            db = fileData ? JSON.parse(fileData) : {};
-        } else {
-            db = {};
-        }
-    } catch (error) {
-        db = {};
-    }
-    return db;
+    } catch {}
 }
 
-function saveDatabase() {
-    writeQueue = writeQueue.then(async () => {
-        try {
-            if (db) {
-                const tempPath = `${filePath}.tmp`;
-                await fsPromises.writeFile(tempPath, JSON.stringify(db, null, 2), 'utf-8');
-                await fsPromises.rename(tempPath, filePath);
-            }
-        } catch (err) {
-            console.error('Error al guardar la base de datos de actividad:', err);
+async function cargarDesdeDisco() {
+    try {
+        if (!existsSync(dbPath)) {
+            mkdirSync(dbPath, { recursive: true })
         }
-    });
-    return writeQueue;
+
+        await limpiarTemporales()
+
+        if (existsSync(filePath)) {
+            const contenido = await fsPromises.readFile(filePath, 'utf-8')
+            estado.db = contenido ? JSON.parse(contenido) : {}
+        } else {
+            estado.db = {}
+        }
+    } catch {
+        estado.db = {}
+    }
+
+    return estado.db
+}
+
+async function loadDatabase() {
+    if (estado.db) return estado.db
+
+    if (!estado.cargando) {
+        estado.cargando = cargarDesdeDisco().finally(() => {
+            estado.cargando = null
+        })
+    }
+
+    return await estado.cargando
+}
+
+async function guardarAhora() {
+    if (estado.guardando || !estado.sucio || !estado.db) return
+
+    estado.guardando = true
+    estado.sucio = false
+
+    const temporal = `${filePath}.${randomBytes(4).toString('hex')}.tmp`
+
+    try {
+        if (!existsSync(dbPath)) {
+            mkdirSync(dbPath, { recursive: true })
+        }
+
+        await fsPromises.writeFile(temporal, JSON.stringify(estado.db), 'utf-8')
+        await fsPromises.rename(temporal, filePath)
+    } catch (err) {
+        estado.sucio = true
+        await fsPromises.unlink(temporal).catch(() => {})
+        console.error('Error al guardar la base de datos de actividad:', err?.code || err?.message || err)
+    } finally {
+        estado.guardando = false
+    }
+}
+
+function programarGuardado() {
+    estado.sucio = true
+
+    if (estado.timer) return
+
+    estado.timer = setTimeout(async () => {
+        estado.timer = null
+        await guardarAhora()
+    }, INTERVALO_GUARDADO)
+
+    if (typeof estado.timer.unref === 'function') estado.timer.unref()
 }
 
 function detectarTipoMensaje(m) {
-    const msg = m.message || {};
-    const mType = m.mtype || '';
+    const msg = m.message || {}
+    const mType = m.mtype || ''
 
     if (mType === 'imageMessage' || msg.imageMessage) {
-        return 'imagen';
+        return 'imagen'
     }
     if (mType === 'videoMessage' || msg.videoMessage) {
-        return 'video';
+        return 'video'
     }
     if (mType === 'audioMessage' || msg.audioMessage) {
-        return 'audio';
+        return 'audio'
     }
     if (mType === 'stickerMessage' || msg.stickerMessage) {
-        return 'sticker';
+        return 'sticker'
     }
     if (
         mType === 'conversation' ||
@@ -62,10 +117,10 @@ function detectarTipoMensaje(m) {
         msg.conversation ||
         msg.extendedTextMessage
     ) {
-        return 'texto';
+        return 'texto'
     }
 
-    return null;
+    return null
 }
 
 export const gCommand = {
@@ -73,14 +128,14 @@ export const gCommand = {
         g: {
             name: 'logger_actividad',
             async before(m) {
-                if (!m.isGroup || m.fromMe || m.isBaileys) return false;
+                if (!m.isGroup || m.fromMe || m.isBaileys) return false
 
-                const currentDb = await loadDatabase();
-                const senderJid = m.sender ? `${m.sender.split('@')[0].split(':')[0]}@s.whatsapp.net` : null;
+                const currentDb = await loadDatabase()
+                const senderJid = m.sender ? `${m.sender.split('@')[0].split(':')[0]}@s.whatsapp.net` : null
 
-                if (!senderJid) return false;
+                if (!senderJid) return false
 
-                if (!currentDb[m.chat]) currentDb[m.chat] = {};
+                if (!currentDb[m.chat]) currentDb[m.chat] = {}
                 if (!currentDb[m.chat][senderJid]) {
                     currentDb[m.chat][senderJid] = {
                         texto: 0,
@@ -89,21 +144,20 @@ export const gCommand = {
                         audio: 0,
                         sticker: 0,
                         total: 0
-                    };
+                    }
                 }
 
-                const userStats = currentDb[m.chat][senderJid];
-                const tipoDetectado = detectarTipoMensaje(m);
+                const userStats = currentDb[m.chat][senderJid]
+                const tipoDetectado = detectarTipoMensaje(m)
 
                 if (tipoDetectado && userStats[tipoDetectado] !== undefined) {
-                    userStats[tipoDetectado] += 1;
-                    userStats.total += 1;
-                    saveDatabase();
+                    userStats[tipoDetectado] += 1
+                    userStats.total += 1
+                    programarGuardado()
                 }
 
-                return false;
+                return false
             }
         }
     }
-};
-*/
+}

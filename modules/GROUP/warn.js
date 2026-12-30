@@ -1,149 +1,115 @@
-export const warnCommand = {
+export const warnModule = {
     category: 'group',
     commands: {
         warn: {
             name: 'warn',
-            alias: ['advertir', 'delwarn', 'quitarwarn', 'warnlist', 'advertencias', 'warns'],
-            group: true,
-            run: async (m, { conn, text, usedPrefix, command, isAdmin, isBotAdmin }) => {
-                try {
-                    let chatData = await global.Chat.findOne({ chatId: m.chat }) || {};
-                    let limit = chatData.warnLimit || 3;
+            alias: ['advertir', 'advertencia'],
+            desc: 'Añade una advertencia a un usuario. Al llegar a 3 es eliminado del grupo.',
+            admin: true,
+            botAdmin: true,
+            run: async (m, { conn, args, isBotAdmin }) => {
+                if (!m.isGroup) return m.reply('Este comando solo puede ser usado en grupos.');
 
-                    let who = m.mentionedJid && m.mentionedJid[0] ? m.mentionedJid[0] : m.quoted ? m.quoted.sender : false;
-                    
-                    let groupMetadata = m.isGroup ? await conn.groupMetadata(m.chat).catch(() => ({})) : {};
-                    let participants = groupMetadata.participants || [];
-                    let targetUser = participants.find(p => p.id === who || p.lid === who) || { id: who };
-
-                    let queryIds = [who];
-                    if (targetUser.id) queryIds.push(targetUser.id);
-                    if (targetUser.lid) queryIds.push(targetUser.lid);
-                    queryIds = [...new Set(queryIds.filter(Boolean))];
-
-                    let warnDoc = who ? await global.Warns.findOne({ groupId: m.chat, userId: { $in: queryIds } }) : null;
-
-                    if (['warnlist', 'advertencias', 'warns'].includes(command)) {
-                        if (who) {
-                            if (!warnDoc || warnDoc.warnCount === 0) {
-                                return conn.sendMessage(m.chat, { 
-                                    text: `*─── [ ⚖ REGISTRO ] ───*\n\n_El usuario @${who.split('@')[0]} está limpio. No tiene advertencias._`, 
-                                    mentions: [who] 
-                                }, { quoted: m });
-                            }
-
-                            let detail = `*─── [ ⚖ EXPEDIENTE ] ───*\n\n`;
-                            detail += `*👤 Usuario:* @${who.split('@')[0]}\n`;
-                            detail += `*🛡 Estado:* ${warnDoc.warnCount}/${limit}\n\n`;
-                            detail += `*◈ HISTORIAL:* \n`;
-
-                            warnDoc.reasons.forEach((reason, i) => {
-                                detail += `\n*${i + 1}.* ${reason}`;
-                            });
-
-                            detail += `\n\n*⚠️ Nota:* _Al llegar a ${limit} será expulsado._`;
-                            return conn.sendMessage(m.chat, { text: detail, mentions: [who] }, { quoted: m });
-                        }
-
-                        let allWarns = await global.Warns.find({ groupId: m.chat });
-                        if (allWarns.length === 0) {
-                            return conn.sendMessage(m.chat, { text: `*─── [ ⍰ ESTADO ] ───*\n\n_No hay usuarios advertidos en este grupo._` }, { quoted: m });
-                        }
-
-                        let list = `*─── [ ⍰ USUARIOS ADVERTIDOS ] ───*\n\n`;
-                        allWarns.forEach((w, i) => {
-                            list += `*${i + 1}.* @${w.userId.split('@')[0]} ( ${w.warnCount}/${limit} )\n`;
-                        });
-                        list += `\n_Usa *${usedPrefix + command} @user* para ver el detalle._`;
-                        return conn.sendMessage(m.chat, { text: list, mentions: allWarns.map(w => w.userId) }, { quoted: m });
-                    }
-
-                    if (!isAdmin) return global.dfail('admin', m, conn);
-                    if (!who) {
-                        return conn.sendMessage(m.chat, { 
-                            text: `> *♛ USO CORRECTO*\n\nEtiqueta o responde a alguien:\n*${usedPrefix + command}* @user [motivo]` 
-                        }, { quoted: m });
-                    }
-
-                    let d = new Date();
-                    let date = d.toLocaleDateString('es-HN');
-
-                    if (command === 'warn' || command === 'advertir') {
-                        if (!isBotAdmin) return global.dfail('botAdmin', m, conn);
-
-                        if (!warnDoc) {
-                            warnDoc = new global.Warns({ userId: who, groupId: m.chat, warnCount: 0, reasons: [] });
-                        }
-
-                        let reasonRaw = text ? text.replace(/@(\d+)/g, '').trim() : 'Sin motivo';
-                        if (!reasonRaw) reasonRaw = 'Sin motivo';
-
-                        let reasonWithMeta = `${reasonRaw} \n      *└ 📅 Fecha:* _${date}_`;
-
-                        warnDoc.warnCount += 1;
-                        warnDoc.reasons.push(reasonWithMeta); 
-
-                        if (warnDoc.warnCount < limit) {
-                            await warnDoc.save();
-                            let txt = `*─── [ ▶ ADVERTENCIA ] ───*\n\n`;
-                            txt += `*♛ Usuario:* @${who.split('@')[0]}\n`;
-                            txt += `*✰ Advertencias:* ${warnDoc.warnCount}/${limit}\n`;
-                            txt += `*⍰ Motivo:* ${reasonRaw}\n\n`;
-                            txt += `_Advertencia registrada correctamente._`;
-                            await conn.sendMessage(m.chat, { text: txt, mentions: [who] }, { quoted: m });
-                        } else {
-                            await global.Warns.deleteOne({ _id: warnDoc._id });
-                            let txt = `*─── [ ×᷼× EXPULSADO ] ───*\n\n`;
-                            txt += `*♛ Usuario:* @${who.split('@')[0]}\n`;
-                            txt += `*✰ Motivo final:* ${reasonRaw}\n\n`;
-                            txt += `_Superó el límite de ${limit} advertencias y ha sido eliminado._`;
-                            await conn.sendMessage(m.chat, { text: txt, mentions: [who] }, { quoted: m });
-                            await conn.groupParticipantsUpdate(m.chat, [targetUser.id || who], 'remove');
-                        }
-                    }
-                    else if (command === 'delwarn' || command === 'quitarwarn') {
-                        if (!warnDoc || warnDoc.warnCount === 0) {
-                            return conn.sendMessage(m.chat, { 
-                                text: `*─── [ ✅ INFO ] ───*\n\nEl usuario @${who.split('@')[0]} no tiene advertencias.`, 
-                                mentions: [who] 
-                            }, { quoted: m });
-                        }
-
-                        let arg = text.replace(/@(\d+)/g, '').trim().toLowerCase();
-
-                        if (arg === 'all' || arg === 'todos') {
-                            await global.Warns.deleteOne({ _id: warnDoc._id });
-                            return conn.sendMessage(m.chat, { 
-                                text: `*─── [ ✅ INFO ] ───*\n\n*Se han borrado todas las advertencias de:* @${who.split('@')[0]}`, 
-                                mentions: [who] 
-                            }, { quoted: m });
-                        }
-
-                        let num = parseInt(arg);
-                        if (!isNaN(num) && num > 0 && num <= warnDoc.warnCount) {
-                            warnDoc.reasons.splice(num - 1, 1);
-                            warnDoc.warnCount -= 1;
-                        } else {
-                            warnDoc.warnCount -= 1;
-                            warnDoc.reasons.pop();
-                        }
-
-                        if (warnDoc.warnCount <= 0) {
-                            await global.Warns.deleteOne({ _id: warnDoc._id });
-                        } else {
-                            await warnDoc.save();
-                        }
-
-                        return conn.sendMessage(m.chat, { 
-                            text: `*─── [ ✅ INFO ] ───*\n\n*Advertencia removida.*\n*Estado actual:* ${warnDoc.warnCount}/${limit}`, 
-                            mentions: [who] 
-                        }, { quoted: m });
-                    }
-
-                } catch (e) {
-                    console.error("Error en Warn Command:", e);
-                    conn.sendMessage(m.chat, { text: '❌ Ocurrió un error interno.' }, { quoted: m });
+                let who;
+                if (m.quoted) {
+                    who = m.quoted.sender;
+                } else if (m.mentionedJid && m.mentionedJid[0]) {
+                    who = m.mentionedJid[0];
+                } else if (args[0] && args[0].replace(/[^0-9]/g, '')) {
+                    who = args[0].replace(/[^0-9]/g, '') + '@s.whatsapp.net';
                 }
+
+                if (!who) {
+                    return m.reply('Uso incorrecto.\nMenciona a un usuario, responde a su mensaje o escribe su número.\nEjemplo: .warn @usuario [razón]');
+                }
+
+                const reason = args.slice(1).join(' ').trim() || 'Sin razón especificada';
+
+                if (!global.db) global.db = { data: { users: {} } };
+                if (!global.db.data) global.db.data = { users: {} };
+                if (!global.db.data.users) global.db.data.users = {};
+                if (!global.db.data.users[who]) global.db.data.users[who] = { warn: 0 };
+
+                const user = global.db.data.users[who];
+                user.warn = (user.warn || 0) + 1;
+
+                if (user.warn >= 3) {
+                    user.warn = 0;
+                    await conn.sendMessage(m.chat, {
+                        text: `*ADVERTENCIA MÁXIMA*\n\n@${who.split('@')[0]} ha alcanzado 3 advertencias.\nRazón final: ${reason}\n\nSerá eliminado del grupo.`,
+                        mentions: [who]
+                    });
+
+                    if (isBotAdmin) {
+                        await conn.groupParticipantsUpdate(m.chat, [who], 'remove');
+                    }
+                } else {
+                    await conn.sendMessage(m.chat, {
+                        text: `*ADVERTENCIA ASIGNADA*\n\n*Usuario:* @${who.split('@')[0]}\n*Razón:* ${reason}\n*Advertencias actuales:* ${user.warn}/3`,
+                        mentions: [who]
+                    });
+                }
+            }
+        },
+        unwarn: {
+            name: 'unwarn',
+            alias: ['delwarn', 'quitaradvertencia'],
+            desc: 'Restaura o quita una advertencia a un usuario.',
+            admin: true,
+            run: async (m, { conn, args }) => {
+                if (!m.isGroup) return m.reply('Este comando solo puede ser usado en grupos.');
+
+                let who;
+                if (m.quoted) {
+                    who = m.quoted.sender;
+                } else if (m.mentionedJid && m.mentionedJid[0]) {
+                    who = m.mentionedJid[0];
+                } else if (args[0] && args[0].replace(/[^0-9]/g, '')) {
+                    who = args[0].replace(/[^0-9]/g, '') + '@s.whatsapp.net';
+                }
+
+                if (!who) {
+                    return m.reply('Uso incorrecto.\nMenciona a un usuario o responde a su mensaje.\nEjemplo: .unwarn @usuario');
+                }
+
+                if (!global.db?.data?.users?.[who]) {
+                    return m.reply('El usuario no tiene advertencias registradas.');
+                }
+
+                const user = global.db.data.users[who];
+                if (!user.warn || user.warn <= 0) {
+                    user.warn = 0;
+                    return m.reply('El usuario ya tiene 0 advertencias.');
+                }
+
+                user.warn -= 1;
+
+                return conn.sendMessage(m.chat, {
+                    text: `*ADVERTENCIA REMOVIDA*\n\n*Usuario:* @${who.split('@')[0]}\n*Advertencias actuales:* ${user.warn}/3`,
+                    mentions: [who]
+                });
+            }
+        },
+        warns: {
+            name: 'warns',
+            alias: ['advertencias', 'mywarns'],
+            desc: 'Muestra las advertencias acumuladas de un usuario.',
+            run: async (m, { conn, args }) => {
+                let who = m.sender;
+                if (m.quoted) {
+                    who = m.quoted.sender;
+                } else if (m.mentionedJid && m.mentionedJid[0]) {
+                    who = m.mentionedJid[0];
+                } else if (args[0] && args[0].replace(/[^0-9]/g, '')) {
+                    who = args[0].replace(/[^0-9]/g, '') + '@s.whatsapp.net';
+                }
+
+                const warnCount = global.db?.data?.users?.[who]?.warn || 0;
+
+                return conn.sendMessage(m.chat, {
+                    text: `*ESTADO DE ADVERTENCIAS*\n\n*Usuario:* @${who.split('@')[0]}\n*Advertencias:* ${warnCount}/3`,
+                    mentions: [who]
+                });
             }
         }
     }

@@ -1,77 +1,14 @@
-/*import { dispatchMediaTask } from '../../src/workers/workerPool.js';
-
-export const stickerCommand = {
-    category: 'sticker',
-    commands: {
-        sticker: {
-            name: 'sticker',
-            alias: ['s', 'stiker'],
-            run: async (m, { conn, args, text }) => {
-                try {
-                    let q = m.quoted ? m.quoted : m;
-                    let mime = (q.msg || q).mimetype || '';
-                    let txt = args.join(' ');
-
-                    if (!/image|video|webp/.test(mime)) return m.reply('> *✎ Responde a una imagen o video.*');
-
-                    if (/video/.test(mime)) {
-                        let duration = q.msg?.seconds || q.seconds || 0;
-                        if (duration > 7) {
-                            await m.react('❌');
-                            return m.reply('> *⍰ El video es demasiado largo.* La duración máxima para stickers es de *7 segundos*.');
-                        }
-                    }
-
-                    await m.react('🕓');
-
-                    let buffer = await q.download();
-                    if (!buffer) return m.reply('> ⚔ Error al descargar.');
-
-                    let bot = name(conn);
-                    let user = m.pushName || 'User';
-                    let [pack, auth] = txt.includes('|') ? txt.split('|').map(v => v.trim()) : [bot, user];
-
-                    const uint8Array = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-
-                    let workerResult = await dispatchMediaTask({
-                        type: 'convert_sticker',
-                        data: uint8Array,
-                        packname: pack,
-                        author: auth
-                    });
-
-                    if (!workerResult || !workerResult.buffer) {
-                        throw new Error("El subproceso devolvió un contenido vacío o corrupto.");
-                    }
-
-                    await conn.sendMessage(m.chat, { 
-                        sticker: workerResult.buffer,
-                        contextInfo: {
-                            forwardingScore: 1, 
-                            isForwarded: true,
-                            ...channelInfo
-                        }
-                    }, { quoted: m });
-
-                    await m.react('✅');
-
-                } catch (e) {
-                    console.error(e);
-                    await m.react('✖️');
-                    m.reply(`> ⚔ Error en el procesamiento interno.\n\nUsa el comando *#report* para reportar esté error.\n\n${e.message}`);
-                }
-            }
-        }
-    }
-};*/
-
-
 import { dispatchMediaTask } from '../../src/workers/workerPool.js';
 import crypto from 'crypto';
 import { writeFile, unlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import sharp from 'sharp';
+import * as pix from 'pixcore';
+
+const toU8 = (buf) => new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+
+const isAnimatedWebp = (buf) =>
+    Buffer.isBuffer(buf) && buf.length > 21 && buf.toString('latin1', 12, 16) === 'VP8X' && (buf[20] & 0x02) !== 0;
 
 function hkdf(key, length, info = '') {
     const h = crypto.createHmac('sha256', Buffer.alloc(32)).update(key).digest();
@@ -203,72 +140,117 @@ async function uploadBuffer(conn, buffer, mediaType) {
     }
 }
 
+async function buildTrayIcon(sourceBuffer, fallbackBuffer) {
+    try {
+        const result = await dispatchMediaTask({
+            type: 'convert_tray',
+            data: toU8(sourceBuffer),
+            size: 96
+        });
+        if (result?.buffer?.length) return result.buffer;
+    } catch (e) {}
+
+    for (const candidate of [sourceBuffer, fallbackBuffer]) {
+        if (!candidate) continue;
+        try {
+            const img = await pix.read(candidate);
+            const png = await img
+                .ensureAlpha()
+                .resize(96, 96, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+                .png()
+                .toBuffer();
+            if (png?.length) return png;
+        } catch (e) {}
+    }
+    return null;
+}
+
 export const stickerCommand = {
     category: 'sticker',
     commands: {
         sticker: {
             name: 'sticker',
             alias: ['s', 'stiker'],
-            run: async (m, { conn, args, text, store }) => {
+            run: async (m, { conn, args, store }) => {
                 try {
                     let q = m.quoted ? m.quoted : m;
+
+                    let isViewOnce = (q.msg || q).viewOnce || (q.message && Object.values(q.message)[0]?.viewOnce);
+                    if (isViewOnce) {
+                        await m.react('❌');
+                        return m.reply('> *⚠️ Por motivos de privacidad y seguridad, no está permitido procesar archivos multimedia configurados para verse una vez (View Once).*');
+                    }
+
                     let txt = args.join(' ');
                     let bot = typeof name === 'function' ? name(conn) : 'Bot';
                     let user = m.pushName || 'User';
                     let [pack, auth] = txt.includes('|') ? txt.split('|').map(v => v.trim()) : [bot, user];
 
-                    if (q.mtype === 'albumMessage' || q.msg?.albumMessage) {
+                    let albumItems = typeof q.getAlbum === 'function' ? q.getAlbum() : [];
+                    if ((!albumItems || albumItems.length === 0) && typeof m.getAlbum === 'function') {
+                        albumItems = m.getAlbum();
+                    }
+
+                    if (Array.isArray(albumItems) && albumItems.length === 1) {
+                        q = albumItems[0];
+                    }
+
+                    if (Array.isArray(albumItems) && albumItems.length > 1) {
                         await m.react('🕓');
                         await patchMediaPathMap();
 
-                        let albumTargetId = q.key?.id || q.id;
-                        let chatMessages = store?.messages?.[m.chat]?.array || store?.messages?.[m.chat] || [];
-                        let albumItems = [];
-
-                        if (Array.isArray(chatMessages)) {
-                            albumItems = chatMessages.filter(msg => {
-                                let context = msg.message?.imageMessage?.contextInfo || msg.message?.videoMessage?.contextInfo;
-                                return context?.stanzaId === albumTargetId || msg.key?.id === albumTargetId;
-                            });
-                        }
-
                         let downloadedBuffers = [];
+                        let chatMessages = store?.messages?.[m.chat]?.array || store?.messages?.[m.chat] || [];
 
-                        if (albumItems.length > 0) {
-                            for (let item of albumItems) {
-                                try {
-                                    let buf = await conn.downloadMediaMessage(item);
-                                    if (buf) downloadedBuffers.push(buf);
-                                } catch (e) {}
-                            }
-                        }
+                        for (let item of albumItems) {
+                            try {
+                                let buf = null;
+                                let targetMsg = item;
 
-                        if (downloadedBuffers.length === 0 && typeof q.download === 'function') {
-                            let mainBuf = await q.download().catch(() => null);
-                            if (mainBuf) downloadedBuffers.push(mainBuf);
+                                if (!item.message && Array.isArray(chatMessages)) {
+                                    let matched = chatMessages.find(msg => msg.key?.id === item.id || msg.id === item.id);
+                                    if (matched) targetMsg = matched;
+                                }
+
+                                if (typeof conn.downloadMediaMessage === 'function') {
+                                    buf = await conn.downloadMediaMessage(targetMsg).catch(() => null);
+                                }
+
+                                if ((!buf || buf.length === 0) && typeof targetMsg.download === 'function') {
+                                    buf = await targetMsg.download().catch(() => null);
+                                }
+
+                                if (buf && buf.length > 0) {
+                                    downloadedBuffers.push({
+                                        buffer: buf,
+                                        mtype: item.mtype || 'imageMessage'
+                                    });
+                                }
+                            } catch (e) {}
                         }
 
                         if (downloadedBuffers.length === 0) {
                             await m.react('❌');
-                            return m.reply('> *⚔ No se pudieron obtener los elementos del álbum desde el almacén.*');
+                            return m.reply('> *⚔ No se pudieron descargar las imágenes del álbum.*');
                         }
 
                         let processedStickers = (await Promise.all(
-                            downloadedBuffers.map(async (buf) => {
+                            downloadedBuffers.map(async (item) => {
                                 try {
-                                    const uint8Array = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
                                     let workerResult = await dispatchMediaTask({
                                         type: 'convert_sticker',
-                                        data: uint8Array,
+                                        data: toU8(item.buffer),
                                         packname: pack,
                                         author: auth
                                     });
-                                    return workerResult?.buffer || null;
+                                    if (workerResult?.buffer) return workerResult.buffer;
+                                    throw new Error();
                                 } catch (e) {
                                     try {
-                                        return await sharp(buf)
+                                        return await (await pix.read(item.buffer))
+                                            .ensureAlpha()
                                             .resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-                                            .webp({ quality: 75, loop: 0, force: true })
+                                            .webp({ quality: 75, alphaQuality: 100, loop: 0 })
                                             .toBuffer();
                                     } catch (err) {
                                         return null;
@@ -282,19 +264,7 @@ export const stickerCommand = {
                             return m.reply('> *⚔ Error al procesar los stickers del álbum.*');
                         }
 
-                        let trayBuffer = await sharp(downloadedBuffers[0])
-                            .resize(96, 96)
-                            .png()
-                            .toBuffer()
-                            .catch(() => null);
-
-                        if (!trayBuffer) {
-                            trayBuffer = await sharp(processedStickers[0])
-                                .resize(96, 96)
-                                .png()
-                                .toBuffer()
-                                .catch(() => null);
-                        }
+                        let trayBuffer = await buildTrayIcon(downloadedBuffers[0].buffer, processedStickers[0]);
 
                         if (!trayBuffer) throw new Error("Error al generar el ícono del paquete.");
 
@@ -307,7 +277,7 @@ export const stickerCommand = {
                             zipFiles.push({ name: fileName, data: processedStickers[i] });
                             stickerMeta.push({
                                 fileName,
-                                isAnimated: false,
+                                isAnimated: isAnimatedWebp(processedStickers[i]),
                                 emojis: ['✨'],
                                 mimetype: 'image/webp',
                                 accessibilityLabel: ''
@@ -378,11 +348,9 @@ export const stickerCommand = {
                     let buffer = await q.download();
                     if (!buffer) return m.reply('> ⚔ Error al descargar.');
 
-                    const uint8Array = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-
                     let workerResult = await dispatchMediaTask({
                         type: 'convert_sticker',
-                        data: uint8Array,
+                        data: toU8(buffer),
                         packname: pack,
                         author: auth
                     });
@@ -391,10 +359,12 @@ export const stickerCommand = {
                         throw new Error("El subproceso devolvió un contenido vacío o corrupto.");
                     }
 
-                    await conn.sendMessage(m.chat, { 
-                        sticker: workerResult.buffer,
+                    let exifSticker = workerResult.buffer;
+
+                    await conn.sendMessage(m.chat, {
+                        sticker: exifSticker,
                         contextInfo: {
-                            forwardingScore: 1, 
+                            forwardingScore: 1,
                             isForwarded: true,
                             ...(typeof channelInfo !== 'undefined' ? channelInfo : {})
                         }

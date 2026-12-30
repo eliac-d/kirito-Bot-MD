@@ -73,7 +73,7 @@ export const imageFilterCommand = {
                     const blob = new Blob([buffer], { type: mime });
                     formData.append('file', blob, fileName);
 
-                    const uploadRes = await fetch('https://cdn.dix.lat/upload/tmp?ttl=60', {
+                    const uploadRes = await fetch('https://cdn.dixhub.one/upload/tmp?ttl=60', {
                         method: 'POST',
                         body: formData,
                         headers: { 'User-Agent': 'Drive-Client-Temp' }

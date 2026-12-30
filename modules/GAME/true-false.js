@@ -49,7 +49,7 @@ export const trueFalseCommand = {
     commands: {
         verdaderofalso: {
             name: 'verdaderofalso',
-            alias: ['vf', 'truefalse', 'kirito'],
+            alias: ['vf', 'truefalse'],
             async before(m, { conn }) {
                 global.vfGames = global.vfGames || {};
                 const gameId = `${m.chat}-${m.sender}`;

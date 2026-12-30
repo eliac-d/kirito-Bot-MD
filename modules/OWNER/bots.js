@@ -54,7 +54,7 @@ export const botsModule = {
                     mentionedJid.push(jid);
                 }
 
-                const thumb = typeof global.img === 'function' ? global.img(conn) : (typeof img === 'function' ? img(conn) : 'https://dix.lat');
+                const thumb = typeof global.img === 'function' ? global.img(conn) : (typeof img === 'function' ? img(conn) : 'https://dixhub.one');
 
                 await conn.sendMessage(m.chat, { 
                     image: { url: thumb },

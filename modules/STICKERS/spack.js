@@ -3,9 +3,7 @@ import crypto from 'crypto';
 import { writeFile, unlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import sharp from 'sharp';
-
-const API_KEY = 'sylph-044f3a74';
+import * as pix from 'pixcore';
 
 function hkdf(key, length, info = '') {
     const h = crypto.createHmac('sha256', Buffer.alloc(32)).update(key).digest();
@@ -42,12 +40,19 @@ function encryptBuffer(buffer, hkdfInfo) {
     return { mediaKey, encBody, fileSha256, fileEncSha256 };
 }
 
+const CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+        table[n] = c >>> 0;
+    }
+    return table;
+})();
+
 function crc32(buf) {
     let crc = 0xFFFFFFFF;
-    for (const b of buf) {
-        crc ^= b;
-        for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ (crc & 1 ? 0xEDB88320 : 0);
-    }
+    for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xFF] ^ (crc >>> 8);
     return (crc ^ 0xFFFFFFFF) >>> 0;
 }
 
@@ -108,6 +113,20 @@ function buildZip(files) {
     return Buffer.concat([...localParts, central, eocd]);
 }
 
+async function mapLimit(items, limit, fn) {
+    const results = new Array(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (true) {
+            const i = next++;
+            if (i >= items.length) break;
+            results[i] = await fn(items[i], i);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+}
+
 let patchedDefaults = false;
 async function patchMediaPathMap() {
     if (patchedDefaults) return;
@@ -144,29 +163,54 @@ export const stickerPackCommand = {
             name: 'stickerpack',
             alias: ['spack', 'stickerly'],
             run: async (m, { conn, text }) => {
-                if (!text) return m.reply('Ingresa el nombre.');
+                if (!text) return m.reply('Ingresa el nombre o la URL de Sticker.ly.');
                 try {
                     await m.react('🕒');
                     await patchMediaPathMap();
 
-                    const { data: searchRes } = await axios.get(`https://sylphyy.xyz/search/stickerly?q=${encodeURIComponent(text)}&api_key=${API_KEY}`);
+                    let targetUrl = text.trim();
+                    let packData = null;
+                    let fromUrl = false;
 
-                    if (!searchRes.status || !searchRes.result?.length) return m.reply('Sin resultados.');
-                    const pack = searchRes.result[0];
+                    if (targetUrl.startsWith('https://sticker.ly/s/')) {
+                        fromUrl = true;
+                        const { data: dlRes } = await axios.get(`https://dixhub.one/v1/stickerly?url=${encodeURIComponent(targetUrl)}&apikey=${global.apikey}`);
+                        if (!dlRes.success || !dlRes.data?.stickers) return m.reply('Error al descargar el paquete.');
+                        packData = dlRes.data;
+                    } else {
+                        const { data: searchRes } = await axios.get(`https://dixhub.one/v1/stickerly?q=${encodeURIComponent(text)}&apikey=${global.apikey}`);
+                        if (!searchRes.success || !searchRes.data?.packs?.length) return m.reply('Sin resultados.');
+                        const pack = searchRes.data.packs[0];
 
-                    const { data: dlRes } = await axios.get(`https://sylphyy.xyz/download/stickerly?url=${encodeURIComponent(pack.url)}&api_key=${API_KEY}`);
+                        const { data: dlRes } = await axios.get(`https://dixhub.one/v1/stickerly?url=${encodeURIComponent(pack.url)}&apikey=${global.apikey}`);
+                        if (!dlRes.success || !dlRes.data?.stickers) return m.reply('Error al descargar.');
+                        packData = dlRes.data;
+                    }
 
-                    if (!dlRes.status || !dlRes.result?.stickers) return m.reply('Error al descargar.');
+                    const stickersToProcess = fromUrl ? packData.stickers : packData.stickers.slice(0, 5);
 
-                    const packData = dlRes.result;
-                    const stickersToProcess = packData.stickers.slice(0, 5);
+                    const results = await mapLimit(stickersToProcess, 10, async (sticker) => {
+                        try {
+                            const resp = await axios.get(sticker.url, { responseType: 'arraybuffer' });
+                            const raw = Buffer.from(resp.data);
+                            if (raw.length < 100) return null;
 
-                    const [coverRes, ...stickerResps] = await Promise.all([
-                        axios.get(packData.thumbnailUrl, { responseType: 'arraybuffer' }),
-                        ...stickersToProcess.map(s => axios.get(s.imageUrl, { responseType: 'arraybuffer' }))
-                    ]);
+                            const processed = await (await pix.read(raw))
+                                .resize(512, 512, { fit: 'contain' })
+                                .webp({ quality: 75, loop: 0 })
+                                .toBuffer();
 
-                    const trayBuffer = await sharp(Buffer.from(coverRes.data))
+                            return { raw, processed, isAnimated: sticker.isAnimated || false };
+                        } catch (err) {
+                            return null;
+                        }
+                    });
+
+                    const validStickers = results.filter(r => r !== null);
+
+                    if (validStickers.length === 0) return m.reply('❯❯ 𝗘𝗥𝗥𝗢𝗥: No se pudo procesar ningún sticker del paquete.');
+
+                    const trayBuffer = await (await pix.read(validStickers[0].raw))
                         .resize(96, 96)
                         .png()
                         .toBuffer()
@@ -174,48 +218,23 @@ export const stickerPackCommand = {
 
                     if (!trayBuffer) throw new Error('Error al procesar el icono del paquete.');
 
-                    const processedStickers = (await Promise.all(
-                        stickerResps.map(async (resp, i) => {
-                            try {
-                                const inputBuf = Buffer.from(resp.data);
-                                if (inputBuf.length < 100) return null;
-
-                                const isAnimated = stickersToProcess[i].isAnimated || false;
-
-                                return await sharp(inputBuf, { animated: isAnimated })
-                                    .resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-                                    .webp({ quality: 75, loop: 0, force: true })
-                                    .toBuffer();
-                            } catch (err) {
-                                return null;
-                            }
-                        })
-                    )).filter(buf => buf !== null);
-
-                    if (processedStickers.length === 0) return m.reply('❯❯ 𝗘𝗥𝗥𝗢𝗥: No se pudo procesar ningún sticker del paquete.');
-
-                    const stickerUploadResults = (await Promise.all(
-                        processedStickers.map(buf => uploadBuffer(conn, buf, 'sticker'))
-                    )).filter(res => res !== null);
-
                     const zipFiles = [];
                     const stickerMeta = [];
 
-                    for (let i = 0; i < processedStickers.length; i++) {
-                        const hash = crypto.createHash('sha256').update(processedStickers[i]).digest('base64url');
+                    for (let i = 0; i < validStickers.length; i++) {
+                        const hash = crypto.createHash('sha256').update(validStickers[i].processed).digest('base64url');
                         const fileName = `${String(i).padStart(2, '0')}_${hash}.webp`;
-                        zipFiles.push({ name: fileName, data: processedStickers[i] });
+                        zipFiles.push({ name: fileName, data: validStickers[i].processed });
                         stickerMeta.push({
                             fileName,
-                            isAnimated: stickersToProcess[i].isAnimated || false,
+                            isAnimated: validStickers[i].isAnimated,
                             emojis: ['✨'],
                             mimetype: 'image/webp',
                             accessibilityLabel: ''
                         });
                     }
 
-                    const packEncTemp = encryptBuffer(buildZip(zipFiles), 'WhatsApp Sticker Pack Keys');
-                    const packId = packEncTemp.fileEncSha256.toString('base64url');
+                    const packId = crypto.randomBytes(32).toString('base64url');
                     const trayIconName = `${packId}.png`;
 
                     const finalZipBuffer = buildZip([{ name: trayIconName, data: trayBuffer }, ...zipFiles]);
@@ -235,8 +254,8 @@ export const stickerPackCommand = {
                     await conn.relayMessage(m.chat, {
                         stickerPackMessage: {
                             stickerPackId: packUpload.fileEncSha256.toString('base64url'),
-                            name: packData.name.substring(0, 30),
-                            publisherName: packData.author.name || name(conn),
+                            name: packData.packInfo.name.substring(0, 30),
+                            publisherName: packData.packInfo.author.name || name(conn),
                             trayIconFileName: trayIconName,
                             stickers: stickerMeta,
                             stickerPackSize: finalZipBuffer.length,
@@ -262,7 +281,7 @@ export const stickerPackCommand = {
                 } catch (e) {
                     console.error('Error en StickerPack:', e);
                     await m.react('❌');
-                    m.reply(`❯❯ 𝗘𝗥𝗥𝗢𝗥: ${e.message}`);
+                    await m.reply(`❯❯ 𝗘𝗥𝗥𝗢𝗥: ${e.message}`);
                 }
             }
         }

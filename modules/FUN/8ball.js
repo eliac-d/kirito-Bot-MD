@@ -132,9 +132,12 @@ export const eightBallModule = {
 
                     const captionText = `• *Pregunta:* ${text}`;
 
+                    const mentionedJids = [...text.matchAll(/@(\d+)/g)].map(match => `${match[1]}@lid`);
+
                     await conn.sendMessage(m.chat, {
                         image: imageBuffer,
-                        caption: captionText
+                        caption: captionText,
+                        mentions: mentionedJids
                     }, { quoted: m });
 
                     await m.react('✅');

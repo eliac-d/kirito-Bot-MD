@@ -4,9 +4,13 @@ export const hidetagCommand = {
         hidetag: {
             name: 'hidetag',
             alias: ['tag', 'n', 'notificar'],
-            admin: true,
+            admin: false,
             group: true,
-            run: async (m, { conn, text }) => {
+            run: async (m, { conn, text, isAdmin, isOwner }) => {
+                if (!isAdmin && !isOwner) {
+                    return await m.reply('> Este comando solo puede ser usado por Administradores o Creadores del bot.');
+                }
+
                 try {
                     let metadata = global.groupCache?.get(m.chat);
                     if (!metadata) {
@@ -32,8 +36,17 @@ export const hidetagCommand = {
                         const media = await q.download();
                         const type = mime.split('/')[0];
 
-                        if (mime.includes('webp')) {
-                            await conn.sendMessage(m.chat, { sticker: media, mentions }, { quoted: m });
+                        if (type === 'audio') {
+                            await conn.sendMessage(m.chat, { 
+                                audio: media, 
+                                mimetype: mime, 
+                                mentions 
+                            }, { quoted: m });
+                        } else if (mime.includes('webp')) {
+                            await conn.sendMessage(m.chat, { 
+                                sticker: media, 
+                                mentions 
+                            }, { quoted: m });
                         } else {
                             await conn.sendMessage(m.chat, { 
                                 [type]: media, 
@@ -57,7 +70,7 @@ export const hidetagCommand = {
                             }, { quoted: null });
                         } else {
                             const opciones = {
-                                footer: 'kirito-Bot-MD',
+                                footer: name(conn),
                                 mentions
                             };
                             await conn.sendButtonMessage(m.chat, tagText, botones, opciones).catch(() => null);

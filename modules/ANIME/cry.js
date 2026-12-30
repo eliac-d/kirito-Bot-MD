@@ -6,6 +6,7 @@ export const cryCommand = {
         cry: {
             name: 'cry',
             alias: ['llorar'],
+            libre: true,
             run: async (m, ctx) => runReaction('cry', m, ctx)
         }
     }

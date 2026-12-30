@@ -6,6 +6,7 @@ export const daysCommand = {
         days: {
             name: 'days',
             alias: ['good_morning', 'goodmorning'],
+            libre: true,
             run: async (m, ctx) => runReaction('days', m, ctx)
         }
     }

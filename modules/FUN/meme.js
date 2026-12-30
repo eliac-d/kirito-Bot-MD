@@ -1,40 +1,35 @@
 import axios from 'axios';
 
-export const memesCommand = {
+export const memeCommand = {
     category: 'fun',
     commands: {
-        memes: {
-            name: 'memes',
-            alias: ['meme'],
+        meme: {
+            name: 'meme',
+            alias: ['memes', 'randommeme'],
             run: async (m, { conn }) => {
+                await m.react("🕒");
+
                 try {
-                    m.react('🕒');
+                    let jsonRawUrl = `https://cdn.jsdelivr.net/gh/eliac-d/database@main/memes/memes.json`;
+                    let response = await axios.get(jsonRawUrl);
+                    let memeList = response.data;
 
-                    const { data: res } = await axios.get('https://meme-api.com/gimme/spanishmeme', {
-                        headers: {
-                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
-                        }
-                    });
-
-                    if (!res || !res.url) {
-                        m.react('❌');
-                        return conn.reply(m.chat, `> ⍰ No se encontraron memes frescos en este momento.`, m);
+                    if (!Array.isArray(memeList) || memeList.length === 0) {
+                        await m.react("❌");
+                        return conn.reply(m.chat, '> ┃ ✎ ᴇʀʀᴏʀ: ɴᴏ ʜᴀʏ ᴍᴇᴍᴇs ᴇɴ ʟᴀ ʙᴀsᴇ ᴅᴇ ᴅᴀᴛᴏs.', m);
                     }
 
-                    const memeUrl = res.url;
-                    const memeTitle = res.title || '¡Aquí tienes tu dosis de humor!';
+                    let randomMemeUrl = memeList[Math.floor(Math.random() * memeList.length)];
 
-                    await conn.sendMessage(m.chat, { 
-                        image: { url: memeUrl }, 
-                        caption: `*── 「 MEMES FRESCOS 」 ──*\n\n> 😂 *${memeTitle}*\n\n*❯ Fuente:* r/${res.subreddit || 'SpanishMeme'}`,
-                        mentions: [m.sender]
+                    await m.react("✅");
+                    return conn.sendMessage(m.chat, {
+                        image: { url: randomMemeUrl },
+                        caption: '> ┃ ✎ ᴍᴇᴍᴇ ᴀʟᴇᴀᴛᴏʀɪᴏ'
                     }, { quoted: m });
 
-                    m.react('✅');
-
                 } catch (error) {
-                    console.error(`> [ERROR]: ${error.message}`);
-                    m.react('❌');
+                    await m.react("❌");
+                    return conn.reply(m.chat, `*── 「 FAILURE 」 ──*\n\n*LOG:* Ocurrió un error al obtener el meme.\n${error.message}`, m);
                 }
             }
         }

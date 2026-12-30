@@ -107,6 +107,44 @@ export const evalModule = {
                     }
                 }
             }
+        },
+        exec: {
+            name: '^',
+            libre: true,
+            run: async (m, { conn, isROwner, args, settings, text }) => {
+                if (!isROwner) return;
+
+                let cleanText = text ? text.trim() : '';
+                if (!cleanText && m.text) {
+                    cleanText = m.text.replace(/^[\$.a-zA-Z0-9]+\s*/, '').trim();
+                }
+
+                if (!cleanText) return;
+
+                let groupMetadata = null;
+                if (m.isGroup) {
+                    try {
+                        groupMetadata = await conn.groupMetadata(m.chat);
+                    } catch {
+                        groupMetadata = null;
+                    }
+                }
+
+                try {
+                    const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+                    const executor = new AsyncFunction(
+                        'conn', 'm', 'text', 'args', 'groupMetadata', 'settings', 'require', 'process', 'format',
+                        cleanText
+                    );
+
+                    await executor.call(
+                        conn, 
+                        conn, m, cleanText, args, groupMetadata, settings, require, process, format
+                    );
+                } catch (err) {
+                    await conn.sendMessage(m.chat, { text: `[Exec Error]: ${err.stack || err.message || err}` }, { quoted: m }).catch(() => null);
+                }
+            }
         }
     }
 };

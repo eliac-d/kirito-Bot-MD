@@ -1,19 +1,145 @@
 import path from 'path';
 import fs from 'fs';
-import { open } from 'lmdb';
 
-const DB_DIR = path.resolve(process.cwd(), 'database_lmdb');
+const DB_DIR = path.resolve(process.cwd(), 'database_data');
 
 if (!fs.existsSync(DB_DIR)) {
     fs.mkdirSync(DB_DIR, { recursive: true });
 }
 
-const rootEnv = open({
-    path: DB_DIR,
-    compression: true,
-    maxDbs: 50,
-    overlappingSync: false
-});
+const stores = new Set();
+
+function flushAllSync() {
+    for (const s of stores) {
+        try { s.flushSync(); } catch (_) {}
+    }
+}
+
+class FileStore {
+    constructor(name) {
+        this.file = path.join(DB_DIR, `${name}.ndjson`);
+        this.tmp = `${this.file}.tmp`;
+        this.map = new Map();
+        this.buffer = [];
+        this.timer = null;
+        this.lines = 0;
+        this.chain = Promise.resolve();
+        this._load();
+        stores.add(this);
+    }
+
+    _load() {
+        try {
+            if (fs.existsSync(this.tmp)) fs.unlinkSync(this.tmp);
+        } catch (_) {}
+
+        if (!fs.existsSync(this.file)) return;
+
+        const raw = fs.readFileSync(this.file, 'utf8');
+        let count = 0;
+
+        for (const line of raw.split('\n')) {
+            if (!line) continue;
+            let entry;
+            try { entry = JSON.parse(line); } catch (_) { continue; }
+            if (!Array.isArray(entry)) continue;
+            count++;
+            if (entry.length === 1) {
+                this.map.delete(entry[0]);
+            } else {
+                this.map.set(entry[0], JSON.stringify(entry[1]));
+            }
+        }
+
+        this.lines = count;
+
+        if (count > this.map.size) this._compactSync();
+    }
+
+    _snapshot() {
+        if (this.map.size === 0) return '';
+        const out = [];
+        for (const [k, v] of this.map) out.push(`[${JSON.stringify(k)},${v}]`);
+        return out.join('\n') + '\n';
+    }
+
+    _compactSync() {
+        fs.writeFileSync(this.tmp, this._snapshot());
+        fs.renameSync(this.tmp, this.file);
+        this.lines = this.map.size;
+    }
+
+    async _compactAsync() {
+        const data = this._snapshot();
+        await fs.promises.writeFile(this.tmp, data);
+        await fs.promises.rename(this.tmp, this.file);
+        this.lines = this.map.size;
+    }
+
+    _schedule() {
+        if (this.timer) return;
+        this.timer = setTimeout(() => {
+            this.timer = null;
+            this.flush();
+        }, 25);
+    }
+
+    get(key) {
+        const v = this.map.get(key);
+        return v === undefined ? null : v;
+    }
+
+    set(key, json) {
+        this.map.set(key, json);
+        this.buffer.push(`[${JSON.stringify(key)},${json}]`);
+        this._schedule();
+    }
+
+    delete(key) {
+        if (!this.map.has(key)) return false;
+        this.map.delete(key);
+        this.buffer.push(`[${JSON.stringify(key)}]`);
+        this._schedule();
+        return true;
+    }
+
+    flush() {
+        if (this.buffer.length === 0) return;
+        const data = this.buffer.join('\n') + '\n';
+        this.lines += this.buffer.length;
+        this.buffer = [];
+
+        this.chain = this.chain
+            .then(() => fs.promises.appendFile(this.file, data))
+            .then(() => {
+                if (this.lines > Math.max(2000, this.map.size * 3)) return this._compactAsync();
+            })
+            .catch((e) => console.error('┃ SYSTEM ERROR ┃ Error escribiendo en disco:', e));
+    }
+
+    flushSync() {
+        if (this.timer) {
+            clearTimeout(this.timer);
+            this.timer = null;
+        }
+        if (this.buffer.length === 0) return;
+        const data = this.buffer.join('\n') + '\n';
+        this.lines += this.buffer.length;
+        this.buffer = [];
+        fs.appendFileSync(this.file, data);
+    }
+
+    async close() {
+        if (this.timer) {
+            clearTimeout(this.timer);
+            this.timer = null;
+        }
+        this.flush();
+        await this.chain;
+        if (this.lines > this.map.size) this._compactSync();
+        stores.delete(this);
+    }
+}
 
 function deepEqual(a, b) {
     if (a === b) return true;
@@ -214,13 +340,13 @@ function generateObjectId() {
     return timestamp + random + counter;
 }
 
-class LMDBEngine {
+class FileEngine {
     constructor(name, schemaDefaults = {}, options = {}) {
         this.name = name;
         this.schemaDefaults = schemaDefaults;
         this.primaryKey = options.primaryKey || 'id';
         this.uniqueFields = options.uniqueFields || null;
-        this.store = rootEnv.openDB({ name, encoding: 'json' });
+        this.store = new FileStore(name);
     }
 
     _storageKey(doc) {
@@ -228,6 +354,22 @@ class LMDBEngine {
             return this.uniqueFields.map(f => String(doc[f])).join('::');
         }
         return String(doc[this.primaryKey]);
+    }
+
+    _directKey(query) {
+        if (!query) return null;
+        if (this.uniqueFields) {
+            const parts = [];
+            for (const f of this.uniqueFields) {
+                const v = query[f];
+                if (v === undefined || v === null || typeof v === 'object') return null;
+                parts.push(String(v));
+            }
+            return parts.join('::');
+        }
+        const v = query[this.primaryKey];
+        if (v === undefined || v === null || typeof v === 'object') return null;
+        return String(v);
     }
 
     _applyDefaults(data) {
@@ -241,81 +383,75 @@ class LMDBEngine {
         return out;
     }
 
-    _allDocs() {
-        const docs = [];
-        for (const { value } of this.store.getRange()) {
-            docs.push(value);
-        }
-        return docs;
+    _getByKey(key) {
+        const raw = this.store.get(key);
+        return raw === null ? null : JSON.parse(raw);
     }
 
     _put(doc) {
-        const key = this._storageKey(doc);
-        this.store.putSync(key, doc);
+        if (!this.uniqueFields && (doc[this.primaryKey] === undefined || doc[this.primaryKey] === null)) {
+            doc[this.primaryKey] = generateObjectId();
+        }
+        this.store.set(this._storageKey(doc), JSON.stringify(doc));
         return doc;
     }
 
-    async findOne(query = {}) {
-        for (const doc of this._allDocs()) {
+    _findOneSync(query = {}) {
+        const key = this._directKey(query);
+        if (key !== null) {
+            const doc = this._getByKey(key);
+            return doc && matchesQuery(doc, query) ? doc : null;
+        }
+        for (const raw of this.store.map.values()) {
+            const doc = JSON.parse(raw);
             if (matchesQuery(doc, query)) return doc;
         }
         return null;
     }
 
-    async find(query = {}) {
-        return this._allDocs().filter(d => matchesQuery(d, query));
-    }
-
-    async findById(id) {
-        return this.findOne({ [this.primaryKey]: id });
-    }
-
-    async countDocuments(query = {}) {
-        return this._allDocs().filter(d => matchesQuery(d, query)).length;
-    }
-
-    async exists(query = {}) {
-        const found = await this.findOne(query);
-        return found ? { _id: found[this.primaryKey] } : null;
-    }
-
-    async create(data) {
-        const withDefaults = this._applyDefaults(data);
-        this._put(withDefaults);
-        return withDefaults;
-    }
-
-    async insertMany(dataArray = []) {
-        const results = [];
-        for (const data of dataArray) {
-            const withDefaults = this._applyDefaults(data);
-            this._put(withDefaults);
-            results.push(withDefaults);
+    _findSync(query = {}) {
+        const key = this._directKey(query);
+        if (key !== null) {
+            const doc = this._getByKey(key);
+            return doc && matchesQuery(doc, query) ? [doc] : [];
         }
-        return results;
+        const out = [];
+        for (const raw of this.store.map.values()) {
+            const doc = JSON.parse(raw);
+            if (matchesQuery(doc, query)) out.push(doc);
+        }
+        return out;
     }
 
-    async updateOne(filter, update, options = {}) {
-        const existing = this._allDocs().find(d => matchesQuery(d, filter));
+    _saveUpdated(doc, oldKey) {
+        const newKey = this._storageKey(doc);
+        if (oldKey !== newKey) this.store.delete(oldKey);
+        this._put(doc);
+    }
+
+    _updateOneSync(filter, update, options = {}) {
+        const existing = this._findOneSync(filter);
         if (existing) {
+            const oldKey = this._storageKey(existing);
             applyUpdate(existing, update);
-            this._put(existing);
-            return { acknowledged: true, matchedCount: 1, modifiedCount: 1, upsertedCount: 0 };
+            this._saveUpdated(existing, oldKey);
+            return { acknowledged: true, matchedCount: 1, modifiedCount: 1, upsertedCount: 0, doc: existing };
         }
         if (options.upsert) {
             let base = this._applyDefaults({ ...filter });
             base = applyUpdate(base, update);
             this._put(base);
-            return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 1 };
+            return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 1, doc: base };
         }
-        return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 0 };
+        return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 0, doc: null };
     }
 
-    async updateMany(filter, update, options = {}) {
-        const docs = this._allDocs().filter(d => matchesQuery(d, filter));
+    _updateManySync(filter, update, options = {}) {
+        const docs = this._findSync(filter);
         for (const doc of docs) {
+            const oldKey = this._storageKey(doc);
             applyUpdate(doc, update);
-            this._put(doc);
+            this._saveUpdated(doc, oldKey);
         }
         if (docs.length === 0 && options.upsert) {
             let base = this._applyDefaults({ ...filter });
@@ -326,67 +462,110 @@ class LMDBEngine {
         return { acknowledged: true, matchedCount: docs.length, modifiedCount: docs.length, upsertedCount: 0 };
     }
 
-    async findOneAndUpdate(filter, update, options = {}) {
-        const existing = this._allDocs().find(d => matchesQuery(d, filter));
-        if (existing) {
-            applyUpdate(existing, update);
-            this._put(existing);
-            return existing;
-        }
-        if (options.upsert) {
-            let base = this._applyDefaults({ ...filter });
-            base = applyUpdate(base, update);
-            this._put(base);
-            return base;
-        }
-        return null;
-    }
-
-    async deleteOne(filter = {}) {
-        const doc = this._allDocs().find(d => matchesQuery(d, filter));
+    _deleteOneSync(filter = {}) {
+        const doc = this._findOneSync(filter);
         if (!doc) return { acknowledged: true, deletedCount: 0 };
-        this.store.removeSync(this._storageKey(doc));
+        this.store.delete(this._storageKey(doc));
         return { acknowledged: true, deletedCount: 1 };
     }
 
-    async deleteMany(filter = {}) {
-        const docs = this._allDocs().filter(d => matchesQuery(d, filter));
+    _deleteManySync(filter = {}) {
+        const docs = this._findSync(filter);
         for (const doc of docs) {
-            this.store.removeSync(this._storageKey(doc));
+            this.store.delete(this._storageKey(doc));
         }
         return { acknowledged: true, deletedCount: docs.length };
     }
 
+    _createSync(data) {
+        const withDefaults = this._applyDefaults(data);
+        this._put(withDefaults);
+        return withDefaults;
+    }
+
+    async findOne(query = {}) {
+        return this._findOneSync(query);
+    }
+
+    async find(query = {}) {
+        return this._findSync(query);
+    }
+
+    async findById(id) {
+        return this._findOneSync({ [this.primaryKey]: id });
+    }
+
+    async countDocuments(query = {}) {
+        if (!query || Object.keys(query).length === 0) {
+            return this.store.map.size;
+        }
+        return this._findSync(query).length;
+    }
+
+    async exists(query = {}) {
+        const found = this._findOneSync(query);
+        return found ? { _id: found[this.primaryKey] } : null;
+    }
+
+    async create(data) {
+        return this._createSync(data);
+    }
+
+    async insertMany(dataArray = []) {
+        return dataArray.map(data => this._createSync(data));
+    }
+
+    async updateOne(filter, update, options = {}) {
+        const { doc, ...result } = this._updateOneSync(filter, update, options);
+        return result;
+    }
+
+    async updateMany(filter, update, options = {}) {
+        return this._updateManySync(filter, update, options);
+    }
+
+    async findOneAndUpdate(filter, update, options = {}) {
+        return this._updateOneSync(filter, update, options).doc;
+    }
+
+    async deleteOne(filter = {}) {
+        return this._deleteOneSync(filter);
+    }
+
+    async deleteMany(filter = {}) {
+        return this._deleteManySync(filter);
+    }
+
     async bulkWrite(ops = [], options = {}) {
         let matched = 0, modified = 0, upserted = 0, inserted = 0, deleted = 0;
+
         for (const op of ops) {
             try {
                 if (op.updateOne) {
                     const { filter, update, upsert } = op.updateOne;
-                    const res = await this.updateOne(filter, update, { upsert });
+                    const res = this._updateOneSync(filter, update, { upsert });
                     matched += res.matchedCount;
                     modified += res.modifiedCount;
                     upserted += res.upsertedCount;
                 } else if (op.updateMany) {
                     const { filter, update, upsert } = op.updateMany;
-                    const res = await this.updateMany(filter, update, { upsert });
+                    const res = this._updateManySync(filter, update, { upsert });
                     matched += res.matchedCount;
                     modified += res.modifiedCount;
                     upserted += res.upsertedCount;
                 } else if (op.insertOne) {
-                    await this.create(op.insertOne.document);
+                    this._createSync(op.insertOne.document);
                     inserted += 1;
                 } else if (op.deleteOne) {
-                    const res = await this.deleteOne(op.deleteOne.filter);
-                    deleted += res.deletedCount;
+                    deleted += this._deleteOneSync(op.deleteOne.filter).deletedCount;
                 } else if (op.deleteMany) {
-                    const res = await this.deleteMany(op.deleteMany.filter);
-                    deleted += res.deletedCount;
+                    deleted += this._deleteManySync(op.deleteMany.filter).deletedCount;
                 }
             } catch (e) {
                 if (options.ordered) throw e;
             }
         }
+
         return {
             acknowledged: true,
             matchedCount: matched,
@@ -544,7 +723,7 @@ class Query {
 }
 
 function createModel(name, schemaDefaults = {}, options = {}) {
-    const engine = new LMDBEngine(name, schemaDefaults, options);
+    const engine = new FileEngine(name, schemaDefaults, options);
 
     class Model {
         constructor(data = {}) {
@@ -641,19 +820,350 @@ function createModel(name, schemaDefaults = {}, options = {}) {
         }
     }
 
+    Model._engine = engine;
+
     return Model;
+}
+
+const defChat = {
+    isBanned: false,
+    welcome: false,
+    goodbye: false,
+    sWelcome: '',
+    sGoodbye: '',
+    nsfw: false,
+    antinsfw: false,
+    alerts: false,
+    gacha: true,
+    economy: true,
+    adminonly: false,
+    antitoxic: false,
+    primaryBot: null,
+    antilinks: false,
+    antistatus: false,
+    autoresponder: false,
+    rolls: () => ({}),
+    wimage: () => ({})
+};
+
+const defUser = {
+    monedas: 0,
+    marry: null,
+    name: 'Usuario',
+    exp: 0,
+    warnAntiLink: 0,
+    col: 0,
+    banned: false,
+    lastSeen: () => new Date(),
+    gender: 'No definido',
+    identity: 'No definido',
+    age: 0,
+    description: '',
+    repPoints: 0,
+    repGivenBy: () => []
+};
+
+const defChatUser = {
+    coins: 0,
+    bank: 0,
+    lastCmd: 0,
+    usedTime: null,
+    health: 100,
+    stamina: 100,
+    magic: 100,
+    characters: () => [],
+    stats: () => ({})
+};
+
+const defSettings = {
+    self: false,
+    prefix: () => ['#'],
+    commandsejecut: 0,
+    newsletter_id: '120363399914074176@newsletter',
+    nameid: 'Kaede',
+    type: 'Owner',
+    botprem: false,
+    botmod: false,
+    link: 'https://whatsapp.com/channel/0029VbB1ujH8qIzjgU3Vul1l',
+    banner: 'https://files.catbox.moe/qupb5s.jpg',
+    icon: 'https://files.catbox.moe/qupb5s.jpg',
+    currency: 'Yenes',
+    namebot: 'Columbina',
+    botname: 'Columbina',
+    owner: ''
+};
+
+const defStickerPack = {
+    packs: () => []
+};
+
+const defCharacter = {};
+
+function migrateDefaults(engine, defaults) {
+    let changed = false;
+    for (const [key, raw] of engine.store.map) {
+        const doc = JSON.parse(raw);
+        let docChanged = false;
+        for (const field in defaults) {
+            if (doc[field] === undefined) {
+                const def = defaults[field];
+                doc[field] = typeof def === 'function' ? def() : def;
+                docChanged = true;
+            }
+        }
+        if (docChanged) {
+            engine.store.set(key, JSON.stringify(doc));
+            changed = true;
+        }
+    }
+    if (changed) engine._compactSync();
+}
+
+function getChatUser(chatId, userId, opt = {}) {
+    const engine = global.ChatUser._engine;
+    if (!chatId) {
+        return engine._findSync({});
+    }
+    if (chatId && !userId) {
+        const all = engine._findSync({ chatId });
+        if (opt.orderBy) {
+            const allowed = ['coins', 'bank', 'lastCmd', 'usedTime', 'health', 'stamina', 'magic'];
+            if (!allowed.includes(opt.orderBy)) throw new Error('Columna no permitida');
+            all.sort((a, b) => {
+                const av = a[opt.orderBy], bv = b[opt.orderBy];
+                const cmp = av > bv ? 1 : av < bv ? -1 : 0;
+                return opt.desc === false ? cmp : -cmp;
+            });
+        }
+        if (opt.limit) return all.slice(0, opt.limit);
+        return all;
+    }
+    let cu = engine._findOneSync({ chatId, userId });
+    if (!cu) cu = engine._createSync({ chatId, userId });
+    return cu;
+}
+
+function setChatUser(chatId, userId, field, val) {
+    const engine = global.ChatUser._engine;
+    let cu = engine._findOneSync({ chatId, userId });
+    if (!cu) {
+        engine._createSync({ chatId, userId, [field]: val });
+        return true;
+    }
+    cu[field] = val;
+    engine._put(cu);
+    return true;
+}
+
+function getCharacter(id) {
+    const engine = global.Character._engine;
+    if (!id) {
+        const out = {};
+        for (const raw of engine.store.map.values()) {
+            const doc = JSON.parse(raw);
+            out[doc.id] = doc;
+        }
+        return out;
+    }
+    return engine._findOneSync({ id });
+}
+
+function setCharacter(id, data) {
+    const engine = global.Character._engine;
+    const existing = engine._findOneSync({ id });
+    engine._put({ ...(existing || {}), ...data, id });
+    return true;
+}
+
+function getChat(id) {
+    const engine = global.Chat._engine;
+    if (!id) return engine._findSync({});
+    let chat = engine._findOneSync({ id });
+    if (!chat) chat = engine._createSync({ id });
+    return chat;
+}
+
+function setChat(id, field, val) {
+    const engine = global.Chat._engine;
+    let chat = engine._findOneSync({ id });
+    if (!chat) {
+        engine._createSync({ id, [field]: val });
+        return true;
+    }
+    chat[field] = val;
+    engine._put(chat);
+    return true;
+}
+
+function getSettings(id) {
+    const engine = global.Settings._engine;
+    if (!id) return engine._findSync({});
+    let row = engine._findOneSync({ id });
+    if (!row) row = engine._createSync({ id });
+    return row;
+}
+
+function setSettings(id, field, val) {
+    const engine = global.Settings._engine;
+    let row = engine._findOneSync({ id });
+    if (!row) {
+        engine._createSync({ id, [field]: val });
+        return true;
+    }
+    row[field] = val;
+    engine._put(row);
+    return true;
+}
+
+function getStickersPack(id) {
+    const engine = global.StickerPack._engine;
+    if (!id) return engine._findSync({});
+    let pack = engine._findOneSync({ id });
+    if (!pack) pack = engine._createSync({ id });
+    return pack;
+}
+
+function setStickersPack(id, field, val) {
+    const engine = global.StickerPack._engine;
+    let pack = engine._findOneSync({ id });
+    if (!pack) {
+        engine._createSync({ id, [field]: val });
+        return true;
+    }
+    pack[field] = val;
+    engine._put(pack);
+    return true;
+}
+
+function deletedb(type, ...ids) {
+    if (!type || !ids || ids.length === 0) return false;
+    switch (type) {
+        case 'user': {
+            const engine = global.User._engine;
+            const existing = engine._findOneSync({ id: ids[0] });
+            if (!existing) return false;
+            engine._deleteOneSync({ id: ids[0] });
+            return true;
+        }
+        case 'chat': {
+            const engine = global.Chat._engine;
+            const existing = engine._findOneSync({ id: ids[0] });
+            if (!existing) return false;
+            engine._deleteOneSync({ id: ids[0] });
+            return true;
+        }
+        case 'chatuser': {
+            if (ids.length < 2) return false;
+            const engine = global.ChatUser._engine;
+            const existing = engine._findOneSync({ chatId: ids[0], userId: ids[1] });
+            if (!existing) return false;
+            engine._deleteOneSync({ chatId: ids[0], userId: ids[1] });
+            return true;
+        }
+        case 'character': {
+            const engine = global.Character._engine;
+            const existing = engine._findOneSync({ id: ids[0] });
+            if (!existing) return false;
+            engine._deleteOneSync({ id: ids[0] });
+            return true;
+        }
+        case 'settings': {
+            const engine = global.Settings._engine;
+            const existing = engine._findOneSync({ id: ids[0] });
+            if (!existing) return false;
+            engine._deleteOneSync({ id: ids[0] });
+            return true;
+        }
+        case 'stickerpack': {
+            const engine = global.StickerPack._engine;
+            const existing = engine._findOneSync({ id: ids[0] });
+            if (!existing) return false;
+            engine._deleteOneSync({ id: ids[0] });
+            return true;
+        }
+        default: return false;
+    }
+}
+
+function setCreate(table, identifier, field, value) {
+    const tableMap = {
+        users: () => global.User,
+        chats: () => global.Chat,
+        chat_users: () => global.ChatUser,
+        settings: () => global.Settings,
+        characters: () => global.Character,
+        sticker_packs: () => global.StickerPack
+    };
+    if (!tableMap[table]) throw new Error(`Tabla '${table}' no soportada`);
+    const engine = tableMap[table]()._engine;
+
+    if (table === 'chat_users') {
+        if (!Array.isArray(identifier) || identifier.length < 2) throw new Error('chat_users requiere [chatId, userId]');
+        const [chatId, userId] = identifier;
+        let record = engine._findOneSync({ chatId, userId });
+        if (!record) {
+            engine._createSync({ chatId, userId, [field]: value });
+            return value;
+        }
+        if (record[field] === undefined) {
+            record[field] = value;
+            engine._put(record);
+            return value;
+        }
+        return record[field];
+    }
+
+    let record = engine._findOneSync({ id: identifier });
+    if (!record) {
+        engine._createSync({ id: identifier, [field]: value });
+        return value;
+    }
+    if (record[field] === undefined) {
+        record[field] = value;
+        engine._put(record);
+        return value;
+    }
+    return record[field];
+}
+
+function clearCache() {
+    return true;
+}
+
+function clearDB() {
+    if (!global.cleardb) {
+        global.cleardb = true;
+        const INACTIVE_MS = 20 * 86400000;
+        setInterval(() => {
+            try {
+                const engine = global.ChatUser._engine;
+                const now = Date.now();
+                const toDelete = [];
+                for (const [key, raw] of engine.store.map) {
+                    const cu = JSON.parse(raw);
+                    const last = cu.lastCmd > 0 ? cu.lastCmd : (cu.usedTime ? new Date(cu.usedTime).getTime() : 0);
+                    if (last === 0 || now - last > INACTIVE_MS) {
+                        toDelete.push({ chatId: cu.chatId, userId: cu.userId });
+                    }
+                }
+                for (const filter of toDelete) {
+                    engine._deleteOneSync(filter);
+                }
+            } catch (_) {}
+        }, 86400000).unref?.();
+    }
 }
 
 class DatabaseManager {
     constructor() {
         this.db = null;
+        this.gc = null;
     }
 
     async init() {
         try {
-            global.Chat = createModel('chats', {
-                isBanned: false
-            }, { primaryKey: 'id' });
+            global.Chat = createModel('chats', defChat, { primaryKey: 'id' });
+            migrateDefaults(global.Chat._engine, defChat);
 
             global.Warns = createModel('warns', {
                 reasons: () => [],
@@ -661,26 +1171,25 @@ class DatabaseManager {
                 date: () => new Date()
             }, { primaryKey: 'id', uniqueFields: ['userId', 'groupId'] });
 
-            global.User = createModel('users', {
-                monedas: 0,
-                marry: null,
-                name: 'Usuario',
-                exp: 0,
-                warnAntiLink: 0,
-                col: 0,
-                banned: false,
-                lastSeen: () => new Date(),
-                gender: 'No definido',
-                identity: 'No definido',
-                age: 0,
-                description: '',
-                repPoints: 0,
-                repGivenBy: () => []
-            }, { primaryKey: 'id' });
+            global.User = createModel('users', defUser, { primaryKey: 'id' });
+            migrateDefaults(global.User._engine, defUser);
 
-            global.db = rootEnv;
+            global.ChatUser = createModel('chat_users', defChatUser, { primaryKey: 'id', uniqueFields: ['chatId', 'userId'] });
+            migrateDefaults(global.ChatUser._engine, defChatUser);
+
+            global.Character = createModel('characters', defCharacter, { primaryKey: 'id' });
+
+            global.Settings = createModel('settings', defSettings, { primaryKey: 'id' });
+            migrateDefaults(global.Settings._engine, defSettings);
+
+            global.StickerPack = createModel('sticker_packs', defStickerPack, { primaryKey: 'id' });
+            migrateDefaults(global.StickerPack._engine, defStickerPack);
+
+            this.db = { stores };
+            global.db = this.db;
             this.startGarbageCollector();
-            console.log('┃ SYSTEM ┃ Conectado con éxito a la base de datos local (LMDB).');
+            clearDB();
+            console.log('┃ SYSTEM ┃ Conectado con éxito a la base de datos local.');
         } catch (e) {
             console.error('┃ SYSTEM ERROR ┃ Error al conectar con la base de datos local:', e);
             throw e;
@@ -701,7 +1210,7 @@ class DatabaseManager {
     }
 
     startGarbageCollector() {
-        setInterval(async () => {
+        this.gc = setInterval(async () => {
             try {
                 const targetQuery = {
                     monedas: { $lte: 0 },
@@ -728,17 +1237,41 @@ class DatabaseManager {
                 console.error('┃ SYSTEM ERROR ┃ Error en recolector de basura de la base de datos:', e);
             }
         }, 1000 * 60 * 60 * 2);
+        this.gc.unref?.();
     }
 
     async close() {
         try {
-            if (rootEnv.flushed) await rootEnv.flushed;
-            rootEnv.close();
+            if (this.gc) clearInterval(this.gc);
+            await Promise.all([...stores].map(s => s.close()));
         } catch (_) {}
     }
 }
 
 export const databaseManager = new DatabaseManager();
 
+export {
+    defChat,
+    defUser,
+    defChatUser,
+    defSettings,
+    defStickerPack,
+    getChatUser,
+    setChatUser,
+    getCharacter,
+    setCharacter,
+    getChat,
+    setChat,
+    getSettings,
+    setSettings,
+    getStickersPack,
+    setStickersPack,
+    deletedb,
+    setCreate,
+    clearCache,
+    clearDB
+};
+
+process.on('exit', flushAllSync);
 process.on('SIGINT', async () => { await databaseManager.close(); process.exit(0); });
 process.on('SIGTERM', async () => { await databaseManager.close(); process.exit(0); });

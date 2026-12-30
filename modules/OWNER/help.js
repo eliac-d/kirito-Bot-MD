@@ -68,7 +68,7 @@ export const helpDevModule = {
                         }
                     }
 
-                    const thumb = typeof img === 'function' ? img(conn) : 'https://dix.lat';
+                    const thumb = typeof img === 'function' ? img(conn) : 'https://dixhub.one';
 
                     await conn.sendMessage(m.chat, { 
                         image: { url: thumb },

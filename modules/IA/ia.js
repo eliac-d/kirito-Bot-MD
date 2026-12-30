@@ -1,4 +1,6 @@
-import fetch from "node-fetch";
+import fetch from 'node-fetch';
+
+const UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
 
 function formatToWhatsApp(text) {
     if (!text) return '';
@@ -14,25 +16,47 @@ export const chatgptCommand = {
         chatgpt: {
             name: 'gemini',
             alias: ['ia'],
-            run: async (m, { conn, text }) => {
-                if (!text && !m.quoted) {
+            run: async (m, { conn, text, usedPrefix, command }) => {
+                const prompt = text || (m.quoted ? m.quoted.text : '');
+
+                if (!prompt?.trim()) {
                     return await conn.sendMessage(m.chat, { 
-                        text: `> ⌗ Hola, ¿En qué puedo ayudarte hoy?` 
+                        text: `> ⌗ Hola, ¿En qué puedo ayudarte hoy?\n\n*Uso:* ${usedPrefix + command} <tu pregunta>` 
                     }, { quoted: m });
                 }
 
                 await m.react('⏳');
 
                 try {
-                    const prompt = text || (m.quoted ? m.quoted.text : "Hola");
-                    const vokerRes = await fetch(`https://fix.dix.lat/api/gemini?text=${encodeURIComponent(prompt)}`);
-                    const vokerJson = await vokerRes.json();
-                    const respuestaRaw = vokerJson.response || vokerJson.result || vokerJson.data;
+                    const payload = {
+                        prompt: prompt,
+                        userId: m.sender,
+                        chatId: m.chat
+                    };
 
-                    if (!respuestaRaw) throw new Error("La API dix.lat no devolvió respuesta.");
+                    const response = await fetch("https://dixhub.one/v1/gemini", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "x-api-key": apikey || 'dix_free',
+                            "User-Agent": UA
+                        },
+                        body: JSON.stringify(payload)
+                    });
+
+                    const json = await response.json();
+
+                    let respuestaRaw = null;
+                    if (json?.data?.response) {
+                        respuestaRaw = json.data.response;
+                    } else if (json?.message) {
+                        throw new Error(json.message);
+                    } else {
+                        throw new Error("Respuesta inválida de la API Dix");
+                    }
 
                     const mensajeFormateado = formatToWhatsApp(respuestaRaw);
-                    const thumbnail = 'https://cdn.dix.lat/me/540c616d-4648-4f54-99ab-10fe38e54b1b.png';
+                    const thumbnail = 'https://cdn.dixhub.one/me/540c616d-4648-4f54-99ab-10fe38e54b1b.png';
                     const channelInfo = global.channelInfo || {};
 
                     await m.react('✅');
@@ -55,7 +79,7 @@ export const chatgptCommand = {
                 } catch (e) {
                     await m.react('❌');
                     await conn.sendMessage(m.chat, { 
-                        text: `> ⚔ ERROR: No se pudo procesar la solicitud en este momento.` 
+                        text: `> ⚔ ERROR: No se pudo procesar la solicitud en este momento.\n\n${e.message}` 
                     }, { quoted: m });
                 }
             }

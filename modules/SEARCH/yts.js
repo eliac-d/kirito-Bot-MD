@@ -1,4 +1,4 @@
-import yts from 'yt-search';
+import axios from 'axios';
 
 export const ytSearchCommand = {
     category: 'search',
@@ -12,8 +12,10 @@ export const ytSearchCommand = {
                 m.react('🔍');
 
                 try {
-                    const search = await yts(text);
-                    const vids = search.videos.slice(0, 3);
+                    const url = `https://dixhub.one/v1/sh/ytsearch?q=${encodeURIComponent(text.trim())}`;
+                    const { data } = await axios.get(url);
+                    const results = Array.isArray(data?.data?.results) ? data.data.results : [];
+                    const vids = results.slice(0, 3);
 
                     if (vids.length === 0) {
                         m.react('❌');
@@ -23,18 +25,19 @@ export const ytSearchCommand = {
                     let mensaje = `❯❯ 𝗬𝗢𝗨𝗧𝗨𝗕𝗘 𝗦𝗘𝗔𝗥𝗖𝗛 𝗥𝗘𝗦𝗨𝗟𝗧𝗦\n\n`;
 
                     vids.forEach((vid, index) => {
+                        const vistasTexto = typeof vid.vistas === 'number' ? vid.vistas.toLocaleString() : (vid.vistas || 'No disponible');
                         mensaje += `*# RESULTADO ${index + 1}*\n` +
-                                   `❖ 𝗧𝗜𝗧𝗨𝗟𝗢: ${vid.title}\n` +
-                                   `❖ 𝗗𝗨𝗥𝗔𝗖𝗜𝗢𝗡: ${vid.timestamp}\n` +
-                                   `❖ 𝗩𝗜𝗦𝗧𝗔𝗦: ${vid.views.toLocaleString()}\n` +
-                                   `❖ 𝗔𝗨𝗧𝗢𝗥: ${vid.author.name}\n` +
-                                   `❖ 𝗘𝗡𝗟𝗔𝗖𝗘: ${vid.url}\n\n`;
+                                   `❖ 𝗧𝗜𝗧𝗨𝗟𝗢: ${vid.titulo || 'No disponible'}\n` +
+                                   `❖ 𝗗𝗨𝗥𝗔𝗖𝗜𝗢𝗡: ${vid.duracion || 'No disponible'}\n` +
+                                   `❖ 𝗩𝗜𝗦𝗧𝗔𝗦: ${vistasTexto}\n` +
+                                   `❖ 𝗔𝗨𝗧𝗢𝗥: ${vid.canal || 'No disponible'}\n` +
+                                   `❖ 𝗘𝗡𝗟𝗔𝗖𝗘: ${vid.url || 'No disponible'}\n\n`;
                     });
 
                     await conn.sendMessage(m.chat, {
                         product: {
                             productImage: {
-                                url: vids[0].thumbnail
+                                url: vids[0].miniatura
                             },
                             title: "YOUTUBE SEARCH",
                             description: `Resultados encontrados para: ${text}`,

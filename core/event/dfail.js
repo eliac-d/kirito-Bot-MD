@@ -1,15 +1,16 @@
 export const dfail = async (type, m, conn) => {
     const messages = {
-        rowner: `> ❒ Solo mi creador puede usar este comando.`,
-        owner: `> ❒ Solo mi creador puede usar este comando.`,
-        group: `> ✎ Este comando sólo se puede usar en grupos.`,
-        private: `De esto solo hablo en privado.`,
-        admin: `> ♛ Sólo los administradores pueden ejecutar este comando.`,
-        nsfw: `> ❒ El contenido NSFW está desactivado.`,
-        botAdmin: `> ✰ Necesito ser administrador.`,
-        self: `『 ✖ 』 Comando exclusivo para el host de la cuenta.`,
-        isPrem: `> ❒ *Acceso Restringido*\n\n> Este comando es exclusivo para los bots con suscripción Premium.`
+        rowner: `> « Ni se te ocurra. Solo mi creador tiene autoridad para ordenar esto. »`,
+        owner: `> « Ni se te ocurra. Solo mi creador tiene autoridad para ordenar esto. »`,
+        group: `> « Ubícate. Esta función solo se ejecuta en chats grupales. »`,
+        private: `> « Cosas serias en privado. Hazlo en el chat directo. »`,
+        admin: `> « No tienes el rango suficiente. Esto es solo para administradores. »`,
+        nsfw: `> « Compórtate. El módulo NSFW está completamente desactivado aquí. »`,
+        botAdmin: `> « Dame permisos de administración si quieres que haga mi trabajo. »`,
+        self: `> « Apártate. Esta instrucción es exclusiva para el host de la cuenta. »`,
+        isPrem: `> « No tienes el nivel. Esta función requiere suscripción Premium. »`
     };
+
     if (messages[type] && m.chat) {
         await conn.sendPreviewMessage(m.chat, messages[type], {
             type: 3, 
@@ -17,10 +18,10 @@ export const dfail = async (type, m, conn) => {
             url: global.surl(conn),
             thumbnail: img(conn),
             title: name(conn),
-            body: `CREADOR: Deylin Eliac`,
+            body: global.developer,
             quoted: m,
             contextInfo: {
-                ...channelInfo
+                ...global.channelInfo
             }
         }).catch(() => null);
     }

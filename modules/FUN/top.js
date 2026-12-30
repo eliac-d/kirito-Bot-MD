@@ -1,13 +1,31 @@
 import { getRealJid } from '../../core/identifier.js';
 
+const cooldowns = new Map();
+const COOLDOWN_TIME = 60 * 1000;
+
 export const topCommand = {
     category: 'fun',
     commands: {
         top: {
             name: 'top',
             alias: ['topg'],
-            run: async (m, { conn, text, participants }) => {
+            run: async (m, { conn, text, participants, isAdmin, isOwner }) => {
                 if (!m.isGroup) return;
+
+                const sender = m.sender;
+                const isExempt = isAdmin || isOwner;
+
+                if (!isExempt) {
+                    const lastUsed = cooldowns.get(sender);
+                    const now = Date.now();
+
+                    if (lastUsed && (now - lastUsed) < COOLDOWN_TIME) {
+                        const remaining = Math.ceil((COOLDOWN_TIME - (now - lastUsed)) / 1000);
+                        return m.reply(`⏳ Debe esperar *${remaining} segundos* para volver a usar el comando *.top*.`);
+                    }
+
+                    cooldowns.set(sender, now);
+                }
 
                 let groupParticipants = participants;
                 if (!groupParticipants || groupParticipants.length === 0) {

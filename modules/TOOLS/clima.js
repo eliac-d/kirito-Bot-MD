@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const moduleData = {
     utilidad: {
-        category: 'Utilidad',
+       category: 'tools',
         commands: {
             clima: {
                 name: 'clima',

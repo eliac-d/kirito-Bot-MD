@@ -35,7 +35,7 @@ export const poemaCommand = {
                         type: 1, 
                         ratio: 'landscape',
                         url: global.surl(conn),
-                        thumbnail: "https://cdn.dix.lat/me/68611391-1e0b-4b86-88b5-11b7898639a6.png",
+                        thumbnail: "https://cdn.dixhub.one/me/68611391-1e0b-4b86-88b5-11b7898639a6.png",
                         title: `CATEGORÍA: ${p.titulo.toUpperCase()}`,
                         quoted: m,
                         mentions: [m.sender],

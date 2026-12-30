@@ -8,7 +8,7 @@ export const reflexionCommand = {
             alias: ['reflexión', 'meditar', 'existencia'],
             run: async (m, { conn, text }) => {
                 const urlRaw = 'https://raw.githubusercontent.com/eliac-d/database/main/src/reflexion.json';
-                let i = ['https://cdn.dix.lat/me/de846591-80aa-4af2-86f2-bcb9cbe71d9a.jpg', 'https://cdn.dix.lat/me/56061ccd-9c22-4b3b-b95c-e6334009b7f2.jpg', 'https://cdn.dix.lat/me/b267_5262fa25-fb20-4f98-bba7-42f8f0eb276c.png'];
+                let i = ['https://cdn.dixhub.one/me/de846591-80aa-4af2-86f2-bcb9cbe71d9a.jpg', 'https://cdn.dixhub.one/me/56061ccd-9c22-4b3b-b95c-e6334009b7f2.jpg', 'https://cdn.dixhub.one/me/b267_5262fa25-fb20-4f98-bba7-42f8f0eb276c.png'];
                 let ii = i[Math.floor(Math.random() * i.length)];
 
                 try {

@@ -1,5 +1,4 @@
 import fetch from 'node-fetch';
-import yts from 'yt-search';
 
 const HEADERS = {
   'User-Agent': 'DeylinLyricsBot/2.0'
@@ -13,50 +12,36 @@ function cleanLyrics(lyrics = '') {
     .trim();
 }
 
-function formatLyrics(title, artist, lyrics) {
-  return (
-    `*走    LETRA ENCONTRADA*\n\n` +
-    `> ▢ *TÍTULO:* ${title || 'Desconocido'}\n` +
-    `> ▢ *ARTISTA:* ${artist || 'Desconocido'}\n\n` +
-    `${lyrics || 'Letra no disponible.'}`
-  );
+function formatLyrics(title, artist, lyrics, extra = {}) {
+  let txt = `*走    LETRA ENCONTRADA*\n\n`;
+  txt += `> ▢ *TÍTULO:* ${title || 'Desconocido'}\n`;
+  txt += `> ▢ *ARTISTA:* ${artist || 'Desconocido'}\n`;
+  if (extra.album) txt += `> ▢ *ÁLBUM:* ${extra.album}\n`;
+  if (extra.durationFormatted) txt += `> ▢ *DURACIÓN:* ${extra.durationFormatted}\n`;
+  txt += `\n${lyrics || 'Letra no disponible.'}`;
+  return txt;
 }
 
-async function fetchYouTubeTitle(query) {
+async function getLyricsFromDix(query) {
   try {
-    const searchResult = await yts(query);
-    const video = searchResult?.videos?.[0];
-    if (!video) return null;
-
-    let title = video.title;
-
-    title = title
-      .replace(/\b(official video|official audio|lyric video|lyrics|mv|video oficial|letra|audio oficial|hd|4k|remix|videoclip|en vivo|live)\b/gi, '')
-      .replace(/[\[\](){}]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    return title;
-  } catch {
-    return null;
-  }
-}
-
-async function getLyricsFromDelirius(cleanTitle) {
-  try {
-    const url = `https://api.delirius.online/search/lyrics?query=${encodeURIComponent(cleanTitle)}`;
-    
+    const url = `https://dixhub.one/v1/letters?q=${encodeURIComponent(query)}&apikey=${apikey}`;
     const res = await fetch(url, { headers: HEADERS });
     if (!res.ok) return null;
-    
+
     const body = await res.json();
-    
-    if (!body.status || !body.data || !body.data.lyrics) return null;
+    if (!body.success || !body.data) return null;
+
+    const data = body.data;
+    const rawLyrics = data.answer || cleanLyrics(data.synced || '');
+    if (!rawLyrics) return null;
 
     return {
-      title: body.data.title,
-      artist: body.data.artists,
-      lyrics: cleanLyrics(body.data.lyrics)
+      title: data.track || data.title,
+      artist: data.artist,
+      album: data.album,
+      durationFormatted: data.durationFormatted,
+      cover: data.cover,
+      lyrics: cleanLyrics(rawLyrics)
     };
   } catch {
     return null;
@@ -73,36 +58,26 @@ export const lyricsCommand = {
         if (!text) {
           return m.reply(
             `> ✎ USO: ${usedPrefix + command} <nombre de la canción o frase>\n` +
-            `> ✎ Ejemplo: ${usedPrefix + command} 100 años contigo`
+            `> ✎ Ejemplo: ${usedPrefix + command} chachacha josean log`
           );
         }
 
         await m.react('🔍');
 
         try {
-          const cleanTitle = await fetchYouTubeTitle(text);
-          if (!cleanTitle) {
-            await m.react('✖️');
-            return m.reply('> ⚔ ERROR: No se encontró ningún resultado en YouTube.');
-          }
-
-          const result = await getLyricsFromDelirius(cleanTitle);
+          const result = await getLyricsFromDix(text);
 
           if (!result || !result.lyrics) {
             await m.react('✖️');
             return m.reply(
               `> ⚔ ERROR: No encontré la letra en la base de datos.\n` +
-              `> ▢ *Buscado como:* ${cleanTitle}`
+              `> ▢ *Buscado como:* ${text}`
             );
           }
 
           await m.react('✅');
           return m.reply(
-            formatLyrics(
-              result.title,
-              result.artist,
-              result.lyrics
-            )
+            formatLyrics(result.title, result.artist, result.lyrics, result)
           );
         } catch (e) {
           await m.react('✖️');

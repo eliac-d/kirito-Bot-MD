@@ -6,6 +6,7 @@ export const coffeeCommand = {
         coffee: {
             name: 'coffee',
             alias: ['coffee', 'cafe'],
+            libre: true,
             run: async (m, ctx) => runReaction('coffee', m, ctx)
         }
     }

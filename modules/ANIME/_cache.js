@@ -37,6 +37,17 @@ const REACTIONS = {
             'https://media.tenor.com/JmphmnN1y3kAAAPo/kiss.mp4'
         ]
     },
+    spit: {
+        emoji: '💦',
+        txt_solo: '> ❒ @user1 se escupio a si mismo/a....',
+        txt_mencion: '> ❏ @user1 escupío a @user2 🗣️💦',
+        links: [
+            'https://cdn.dixhub.one/me/frq5_20261228-r2x1-kb2d-f6ed.mp4',
+            'https://cdn.dixhub.one/me/m9b2_20261228-r2x1-togy-4a62.mp4',
+            'https://cdn.dixhub.one/me/0wk3_20261228-r2x1-evbl-781b.mp4',
+            'https://cdn.dixhub.one/me/jik8_20261228-r2x1-9lmi-a939.mp4'
+        ]
+    },
     kiss2: {
         emoji: '🏳️‍🌈',
         txt_solo: '> ❒ @user1 se dió un beso a si mismo por qué está orgulloso de ser gay...',

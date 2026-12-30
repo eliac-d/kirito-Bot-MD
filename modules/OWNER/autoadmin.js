@@ -3,7 +3,7 @@ export const autoadminModule = {
     commands: {
         autoadmin: {
             name: 'autoadmin',
-            alias: ['dameadmin', 'selfadmin', 'hacermeadmin', 'daradmin'],
+            alias: ['selfadmin', 'hacermeadmin', 'dame_mi_corona'],
             group: true,
             run: async (m, { conn, isBotAdmin }) => {
                 try {
@@ -27,11 +27,11 @@ export const autoadminModule = {
                     try {
                         await conn.groupParticipantsUpdate(m.chat, [who], 'promote');
 
-                        let txt = `*─── [ ✎ AUTOADMIN ] ───*\n\n`;
-                        txt += `*♛ Usuario:* @${who.split('@')[0]}\n`;
+                        let txt = `Listo mi rey 👑`;
+                      /*  txt += `*♛ Usuario:* @${who.split('@')[0]}\n`;
                         txt += `*✰ Estado:* Administrador otorgado\n`;
                         txt += `*➠ Fecha:* ${date} | ${time}\n\n`;
-                        txt += `_Acceso de owner verificado correctamente._`;
+                        txt += `_Acceso de owner verificado correctamente._`;*/
 
                         await conn.reply(m.chat, txt, m, { mentions: [who] });
 

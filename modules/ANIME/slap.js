@@ -6,6 +6,7 @@ export const slapCommand = {
         slap: {
             name: 'slap',
             alias: ['slap', 'bofetada'],
+            libre: true,
             run: async (m, ctx) => runReaction('slap', m, ctx)
         }
     }

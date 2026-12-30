@@ -12,28 +12,37 @@ export const pinterest = {
                 try {
                     await m.react('🕒');
 
-                    const { results } = await dispatchMediaTask({
-                        type: 'scrape_pinterest',
-                        query: text
+                    const { json } = await dispatchMediaTask({
+                        type: 'fetch_json',
+                        method: 'GET',
+                        url: `https://dixhub.one/v1/pinterest?q=${encodeURIComponent(text)}&apikey=${apikey}`,
+                        headers: { 'Accept': 'application/json' }
                     });
 
-                    if (!results?.length) {
+                    const results = json?.data?.results || [];
+
+                    if (!json?.success || json?.code !== 200 || !results.length) {
                         await m.react('❌');
                         return conn.reply(m.chat, `> ⍰ No se encontraron resultados para: *${text}*`, m);
                     }
 
                     const limitedResults = results.slice(0, 4);
                     const item = limitedResults[0];
-                    const imageUrls = limitedResults.map(r => r.url);
+                    const imageUrls = limitedResults
+                        .map(r => r?.url)
+                        .filter(Boolean);
 
-                    const caption = `\t\t\t *PINTEREST SEARCH \n\n` +
+                    if (!imageUrls.length) {
+                        await m.react('❌');
+                        return conn.reply(m.chat, `> ⍰ Los resultados no contienen imágenes válidas.`, m);
+                    }
+
+                    const caption = `\t\t\t *PINTEREST SEARCH*\n\n` +
                         `▢ *BÚSQUEDA:* ${text}\n` +
-                        `▢ *TÍTULO:* ${item.title || 'Sin título'}\n` +
-                        `▢ *AUTOR:* ${item.author || 'Desconocido'}\n` +
-                        `▢ *TABLERO:* ${item.board || 'N/A'}\n` +
                         `▢ *ID:* ${item.id}\n` +
-                        `▢ *ENLACE:* ${item.pin_url}\n` +
-                        `▢ *CANTIDAD:* ${limitedResults.length}\n\n`;
+                        `▢ *ENLACE:* ${item.link}\n` +
+                        `▢ *DIMENSIONES:* ${item.width || 'N/A'}x${item.height || 'N/A'}\n` +
+                        `▢ *CANTIDAD:* ${imageUrls.length}\n\n`;
 
                     await sendAlbum(conn, m.chat, imageUrls, { caption, quoted: m });
                     await m.react('✅');

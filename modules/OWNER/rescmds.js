@@ -16,6 +16,16 @@ const writeDb = (data) => {
     fs.writeFileSync(dbPath, JSON.stringify(data, null, 2), 'utf-8');
 };
 
+const resolveCanonicalCommand = (inputCmd) => {
+    const cleanCmd = inputCmd.toLowerCase().replace(/^[.#/!]/, '');
+    if (!global.commands) return cleanCmd;
+    if (global.commands.has(cleanCmd)) return cleanCmd;
+    if (global.aliases && global.aliases.has(cleanCmd)) {
+        return global.aliases.get(cleanCmd);
+    }
+    return cleanCmd;
+};
+
 export const resCmdsModule = {
     category: 'owner',
     commands: {
@@ -26,25 +36,26 @@ export const resCmdsModule = {
             run: async (m, { conn, args, usedPrefix, command }) => {
                 if (!args[0]) return m.reply(`> ❒ *Uso correcto:*\n• Restringir: *${usedPrefix}${command} <comando> <razón>*\n• Liberar: *${usedPrefix}${command} <comando>*`);
 
-                const cmdToRestrict = args[0].toLowerCase().replace(/^[.#/!]/, '');
+                const rawCmd = args[0];
+                const canonicalCmd = resolveCanonicalCommand(rawCmd);
                 const reason = args.slice(1).join(' ').trim();
                 const db = readDb();
 
-                if (db[cmdToRestrict]) {
+                if (db[canonicalCmd]) {
                     if (!reason) {
-                        delete db[cmdToRestrict];
+                        delete db[canonicalCmd];
                         writeDb(db);
-                        return m.reply(`> ❒ El comando *${usedPrefix}${cmdToRestrict}* ha sido liberado.`);
+                        return m.reply(`> ❒ El comando *${usedPrefix}${canonicalCmd}* y todos sus alias han sido liberados.`);
                     } else {
-                        db[cmdToRestrict] = { razon: reason };
+                        db[canonicalCmd] = { razon: reason };
                         writeDb(db);
-                        return m.reply(`> ❒ Razón actualizada para *${usedPrefix}${cmdToRestrict}*: ${reason}`);
+                        return m.reply(`> ❒ Razón actualizada para *${usedPrefix}${canonicalCmd}* (y sus alias):${reason}`);
                     }
                 } else {
-                    if (!reason) return m.reply(`> ❒ Para restringir *${usedPrefix}${cmdToRestrict}* debes añadir una razón.`);
-                    db[cmdToRestrict] = { razon: reason };
+                    if (!reason) return m.reply(`> ❒ Para restringir *${usedPrefix}${canonicalCmd}* debes añadir una razón.`);
+                    db[canonicalCmd] = { razon: reason };
                     writeDb(db);
-                    return m.reply(`> ❒ Comando *${usedPrefix}${cmdToRestrict}* restringido.\n*Motivo:* ${reason}`);
+                    return m.reply(`> ❒ Comando *${usedPrefix}${canonicalCmd}* y todos sus alias asociados fueron restringidos.\n*Motivo:*${reason}`);
                 }
             }
         }

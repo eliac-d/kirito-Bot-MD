@@ -1,28 +1,26 @@
 export const enableCommand = {
-    category: 'gruop',
+    category: 'group',
     commands: {
         enable: {
             name: 'enable',
-            alias: ['welcome', 'bv', 'autosticker', 'antisub', 'antilink', 'antilink2', 'antistatus', 'modoadmin', 'antitoxic', 'nsfw', 'anticall', 'antibots', 'autoaceptar', 'autoresponder', 'autochat', 'respuestas', 'auto-responder'],
+            alias: ['welcome', 'bv', 'detect', 'antisub', 'antilink', 'antilink2', 'modoadmin', 'antitoxic', 'nsfw', 'antibots', 'autoaceptar', 'autoresponder', 'antistatus', 'autochat', 'respuestas', 'auto-responder'],
             admin: true,
             group: true,
-            run: async function (m, { conn, command, chat, usedPrefix }) {
+            run: async function (m, { conn, command, args, chat }) {
 
                 const featureMap = {
                     'welcome': 'welcome',
                     'bv': 'welcome',
-                    'gacha': 'gacha',
+                    'detect': 'detect',
                     'antisub': 'antisub',
                     'antilink': 'antiLink',
                     'antilink2': 'antiLink2',
-                    'anticall': 'antiCall',
                     'antibots': 'antiBots',
                     'antitoxic': 'antiToxic',
+                    'antistatus': 'antistatus',
                     'autoaceptar': 'autoaceptar',
                     'nsfw': 'nsfw',
-                    'antistatus': 'antiStatus',
                     'modoadmin': 'modoadmin', 
-                    'autosticker': 'autoStickers',
                     'autoresponder': 'autoresponder',
                     'autochat': 'autoresponder',
                     'respuestas': 'autoresponder',
@@ -37,12 +35,12 @@ export const enableCommand = {
                         { name: 'Bienvenida', key: 'welcome' },
                         { name: 'Anti-Links', key: 'antiLink' },
                         { name: 'Anti-Links2', key: 'antiLink2' },
+                        { name: 'Anti-status', key: 'antistatus' },
                         { name: 'Anti-Toxic', key: 'antiToxic' },
                         { name: 'Modo Admin', key: 'modoadmin' }, 
-                        { name: 'Auto-Aceptar', key: 'autoaceptar' }, 
+                        { name: 'Detect', key: 'detect' }, 
                         { name: 'anti-Bots', key: 'antiBots' }, 
                         { name: 'Nsfw', key: 'nsfw' }, 
-                        { name: 'Auto-Stickers', key: 'autoStickers' },
                         { name: 'Auto-Responder', key: 'autoresponder' }
                     ];
 
@@ -54,17 +52,38 @@ export const enableCommand = {
                 }
 
                 const dbKey = featureMap[type];
-                const newValue = !chat[dbKey];
+                let newValue;
+
+                if (args && args.length > 0) {
+                    const action = args[0].toLowerCase();
+                    if (['on', '1', 'enable', 'activar'].includes(action)) {
+                        newValue = true;
+                    } else if (['off', '0', 'disable', 'desactivar'].includes(action)) {
+                        newValue = false;
+                    } else {
+                        newValue = !Boolean(chat[dbKey]);
+                    }
+                } else {
+                    newValue = !Boolean(chat[dbKey]);
+                }
 
                 await global.Chat.findOneAndUpdate(
                     { id: m.chat },
                     { $set: { [dbKey]: newValue } },
-                    { new: true }
+                    { upsert: true, new: true }
                 );
 
                 chat[dbKey] = newValue;
                 let statusText = newValue ? 'ᴀᴄᴛɪᴠᴀᴅᴏ' : 'ᴅᴇsᴀᴄᴛɪᴠᴀᴅᴏ';
-                return m.reply(`> ʟᴀ ғᴜɴᴄɪᴏɴ *${type.toUpperCase()}* sᴇ ʜᴀ ${statusText}.`);
+
+                return await global.sendNewsletterAdminInvite({
+                    chat: m.chat,
+                    conn: conn,
+                    newsletterName: name(conn),
+                    imageUrl: global.img(conn),
+                    caption: `> ʟᴀ ғᴜɴᴄɪᴏɴ *${type.toUpperCase()}* sᴇ ʜᴀ ${statusText}.`,
+                    expiration: true
+                });
             }
         }
     }

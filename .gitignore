@@ -1,0 +1,10 @@
+node_modules/
+sessions/
+tmp/
+.npm/
+database_data/
+core/database.db*
+database/actividad.json
+database/lid-cache.json
+database/metrics.json
+package-lock.json

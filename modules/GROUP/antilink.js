@@ -65,7 +65,7 @@ export const antiLinkCommand = {
 
                     const opciones = {
                         title: 'AntiLink',
-                        footer: 'kirito-Bot-MD',
+                        footer: name(conn),
                         mentions: [m.sender]
                     };
 

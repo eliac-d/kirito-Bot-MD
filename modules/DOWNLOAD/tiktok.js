@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { DAILY_LIMIT_MESSAGE, assertNoLimit, isLimitError } from '../../src/utils/dixLimit.js';
 
 export const tiktokDownloadModule = {
     category: 'descargas',
@@ -9,10 +10,22 @@ export const tiktokDownloadModule = {
             run: async (m, { conn, args }) => {
                 if (!args[0]) return m.reply(`> ⌕ USO: Ingresa un enlace de TikTok`);
 
+                const tiktokRegex = /(?:https?:\/\/)?(?:www\.|vt\.|vm\.|t\.)?tiktok\.com\/[^\s]+/i;
+                if (!tiktokRegex.test(args[0])) {
+                    return m.reply(`> ⚠️ Por favor, ingresa un enlace válido de TikTok.`);
+                }
+
                 try {
                     await m.react("⏳");
 
-                    const { data: res } = await axios.get(`https://dix.lat/v1/tiktok?url=${encodeURIComponent(args[0])}`);
+                    const { data: res } = await axios.get(`https://dixhub.one/v1/tiktok?url=${encodeURIComponent(args[0])}`, {
+                        headers: {
+                            'x-api-key': apikey,
+                            'Accept': 'application/json'
+                        }
+                    });
+
+                    assertNoLimit(res);
 
                     if (!res || !res.success || !res.data) {
                         await m.react("❌");
@@ -51,8 +64,9 @@ export const tiktokDownloadModule = {
 
                     await m.react("✅");
                 } catch (e) {
-                    console.error(e);
                     await m.react("❌");
+                    if (isLimitError(e)) return m.reply(DAILY_LIMIT_MESSAGE);
+                    console.error(e);
                     m.reply(`> ⚔ ERROR CRÍTICO: ${e.message}`);
                 }
             }

@@ -7,17 +7,18 @@ export const shortCommand = {
             name: 'short',
             alias: ['acortar', 'short', 'corta'],
             run: async (m, { text }) => {
-                const apiVercel = 'https://dix.lat/short';
+                const api = 'https://dixhub.one/api/short';
 
                 if (!text) return m.reply('> ✎ ɪɴғᴏ: ɪɴɢʀᴇsᴀ ᴇʟ ᴇɴʟᴀᴄᴇ.');
 
                 try {
                     await m.react('🕓');
 
-                    const res = await fetch(apiVercel, {
+                    const res = await fetch(api, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ url: text })
+                        body: JSON.stringify({ url: text }),
+                        'x-api-key': apikey,
                     });
 
                     
@@ -29,7 +30,7 @@ export const shortCommand = {
                         let txt = `> 🔗 *ᴇɴʟᴀᴄᴇ ᴀᴄᴏʀᴛᴀᴅᴏ*\n\n`;
                         txt += `> ✧ *ᴏʀɪɢɪɴᴀʟ:* ${text}\n`;
                         txt += `> ✧ *ᴄᴏʀᴛᴏ:* ${shortUrl}\n`;
-                        txt += `> ☁️ *ɪɴғᴏ:* Developed by dix.lat.`;
+                        txt += `> ☁️ *ɪɴғᴏ:* Developed by dixhub.one.`;
 
                         await m.reply(txt);
                         await m.react('✅');

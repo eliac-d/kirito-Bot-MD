@@ -1,13 +1,15 @@
+import { createCanvas } from '@napi-rs/canvas';
+
 const palabras = [
-    { palabra: 'PROGRAMACION', pista: 'Actividad de escribir código para software' },
-    { palabra: 'WHATSAPP', pista: 'Aplicación de mensajería instantánea' },
-    { palabra: 'JAVASCRIPT', pista: 'Lenguaje de programación popular en la web' },
-    { palabra: 'TECLADO', pista: 'Periférico usado para escribir en la computadora' },
+    { palabra: 'PROGRAMACION', pista: 'Actividad de escribir codigo para software' },
+    { palabra: 'WHATSAPP', pista: 'Aplicacion de mensajeria instantanea' },
+    { palabra: 'JAVASCRIPT', pista: 'Lenguaje de programacion popular en la web' },
+    { palabra: 'TECLADO', pista: 'Periferico usado para escribir en la computadora' },
     { palabra: 'DATABASE', pista: 'Lugar donde se almacenan y organizan los datos' },
-    { palabra: 'INTERNET', pista: 'Red global de redes de comunicación' },
+    { palabra: 'INTERNET', pista: 'Red global de redes de comunicacion' },
     { palabra: 'ALGORITMO', pista: 'Conjunto ordenado de instrucciones para resolver un problema' },
-    { palabra: 'SERVIDOR', pista: 'Equipo informático que provee servicios a otros equipos' },
-    { palabra: 'PANTALLA', pista: 'Superficie donde se muestran las imágenes del dispositivo' },
+    { palabra: 'SERVIDOR', pista: 'Equipo informatico que provee servicios a otros equipos' },
+    { palabra: 'PANTALLA', pista: 'Superficie donde se muestran las imagenes del dispositivo' },
     { palabra: 'AUDIFONOS', pista: 'Dispositivo para escuchar audio de forma privada' },
     { palabra: 'PYTHON', pista: 'Lenguaje de programación famoso por su sencillez' },
     { palabra: 'GITHUB', pista: 'Plataforma para alojar y compartir proyectos de código' },
@@ -63,7 +65,7 @@ const palabras = [
     { palabra: 'ALMOHADA', pista: 'Bolsa blanda que sirve para apoyar la cabeza al dormir' },
     { palabra: 'MICROFONO', pista: 'Aparato que transforma el sonido en señales eléctricas' },
     { palabra: 'ESPEJO', pista: 'Superficie de cristal que refleja la imagen' },
-    { palabra: 'CAMISETA', pista: 'Prenda de vestir ligera de manga corta o larga' },
+    { palabra: 'CAMISETA', prenda: 'Prenda de vestir ligera de manga corta o larga' },
     { palabra: 'ZAPATILLAS', pista: 'Calzado cómodo usado para hacer deporte' },
     { palabra: 'MOCHILA', pista: 'Bolsa para llevar objetos en la espalda' },
     { palabra: 'CUADERNO', pista: 'Conjunto de hojas de papel unidas para escribir' },
@@ -101,178 +103,257 @@ const palabras = [
     { palabra: 'CUMPLEAÑOS', pista: 'Aniversario del nacimiento de una persona' }
 ];
 
+function normalizeLetra(str) {
+    if (!str) return '';
+    return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+}
 
-const imagenesAhorcado = [
-    `\`\`\`
-  +---+
-  |   |
-      |
-      |
-      |
-      |
-========\`\`\``,
-    `\`\`\`
-  +---+
-  |   |
-  O   |
-      |
-      |
-      |
-========\`\`\``,
-    `\`\`\`
-  +---+
-  |   |
-  O   |
-  |   |
-      |
-      |
-========\`\`\``,
-    `\`\`\`
-  +---+
-  |   |
-  O   |
- /|   |
-      |
-      |
-========\`\`\``,
-    `\`\`\`
-  +---+
-  |   |
-  O   |
- /|\\  |
-      |
-      |
-========\`\`\``,
-    `\`\`\`
-  +---+
-  |   |
-  O   |
- /|\\  |
- /    |
-      |
-========\`\`\``,
-    `\`\`\`
-  +---+
-  |   |
-  O   |
- /|\\  |
- / \\  |
-      |
-========\`\`\``
-];
+function normalizePalabra(p) {
+    if (!p) return '';
+    return p.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/Ü/g, 'U').toUpperCase();
+}
 
-const moduleData = {
-    games: {
-        category: 'Juegos',
-        commands: {
-            ahorcado: {
-                name: 'ahorcado',
-                alias: ['hangman', 'letra'],
-                group: true,
-                run: async (m, { conn, text }) => {
-                    try {
-                        if (!global.hangman) global.hangman = {};
+function generateHangmanImage({ oculta, intentos, estado = 'jugando' }) {
+    const W = 600;
+    const H = 550;
+    const canvas = createCanvas(W, H);
+    const ctx = canvas.getContext('2d');
 
-                        let args = m.text.trim().split(/ +/);
-                        let subCommand = args[1] ? args[1].toUpperCase() : '';
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#101019');
+    bg.addColorStop(1, '#1c1c2e');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
 
-                        let juegoActual = global.hangman[m.chat];
+    ctx.fillStyle = '#2a2a40';
+    ctx.fillRect(100, 380, 200, 14);
+    ctx.fillRect(150, 80, 14, 300);
+    ctx.fillRect(150, 80, 150, 14);
+    ctx.fillRect(296, 80, 6, 45);
 
-                        if (!juegoActual) {
-                            let eleccion = palabras[Math.floor(Math.random() * palabras.length)];
-                            global.hangman[m.chat] = {
-                                palabra: eleccion.palabra,
-                                pista: eleccion.pista,
-                                oculta: Array(eleccion.palabra.length).fill('_'),
-                                intentos: 0,
-                                maxIntentos: 6,
-                                usadas: []
-                            };
+    ctx.strokeStyle = '#3a3a5a';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(150, 130);
+    ctx.lineTo(200, 80);
+    ctx.stroke();
 
-                            juegoActual = global.hangman[m.chat];
+    ctx.strokeStyle = '#E6E6F0';
+    ctx.lineWidth = 5;
 
-                            let mensaje = `🎮 *¡JUEGO DEL AHORCADO INICIADO!* 🎮\n\n` +
-                                          `${imagenesAhorcado[0]}\n\n` +
-                                          `📌 *Palabra:* \`${juegoActual.oculta.join(' ')}\`\n` +
-                                          `💡 *Pista:* ${juegoActual.pista}\n\n` +
-                                          `───────────────────\n` +
-                                          `Escribe \`.ahorcado <letra>\` o \`.letra <letra>\` para jugar.`;
+    const drawHead = () => {
+        ctx.beginPath();
+        ctx.arc(299, 150, 25, 0, Math.PI * 2);
+        ctx.stroke();
+        if (estado === 'perdido') {
+            ctx.beginPath();
+            ctx.moveTo(290, 143);
+            ctx.lineTo(296, 149);
+            ctx.moveTo(296, 143);
+            ctx.lineTo(290, 149);
+            ctx.moveTo(302, 143);
+            ctx.lineTo(308, 149);
+            ctx.moveTo(308, 143);
+            ctx.lineTo(302, 149);
+            ctx.stroke();
+        } else {
+            ctx.fillStyle = '#E6E6F0';
+            ctx.beginPath();
+            ctx.arc(291, 147, 3, 0, Math.PI * 2);
+            ctx.arc(307, 147, 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    };
 
-                            return await conn.sendMessage(m.chat, { text: mensaje }, { quoted: m });
-                        }
+    const drawBody = () => {
+        ctx.beginPath();
+        ctx.moveTo(299, 175);
+        ctx.lineTo(299, 260);
+        ctx.stroke();
+    };
 
-                        if (!subCommand) {
-                            let mensaje = `🎮 *AHORCADO EN PROCESO* 🎮\n\n` +
-                                          `${imagenesAhorcado[juegoActual.intentos]}\n\n` +
-                                          `📌 *Palabra:* \`${juegoActual.oculta.join(' ')}\`\n` +
-                                          `💡 *Pista:* ${juegoActual.pista}\n` +
-                                          `🔤 *Letras usadas:* ${juegoActual.usadas.join(', ') || 'Ninguna'}\n` +
-                                          `❤️ *Intentos restantes:* ${juegoActual.maxIntentos - juegoActual.intentos}\n\n` +
-                                          `───────────────────\n` +
-                                          `Usa \`.ahorcado <letra>\` para adivinar.`;
+    const drawArmL = () => {
+        ctx.beginPath();
+        ctx.moveTo(299, 190);
+        ctx.lineTo(265, 215);
+        ctx.stroke();
+    };
 
-                            return await conn.sendMessage(m.chat, { text: mensaje }, { quoted: m });
-                        }
+    const drawArmR = () => {
+        ctx.beginPath();
+        ctx.moveTo(299, 190);
+        ctx.lineTo(333, 215);
+        ctx.stroke();
+    };
 
-                        if (subCommand.length !== 1 || !/[A-Z]/.test(subCommand)) {
-                            return conn.sendMessage(m.chat, { text: '⚠️ Por favor, ingresa solo una letra válida (A-Z).' }, { quoted: m });
-                        }
+    const drawLegL = () => {
+        ctx.beginPath();
+        ctx.moveTo(299, 260);
+        ctx.lineTo(270, 310);
+        ctx.stroke();
+    };
 
-                        if (juegoActual.usadas.includes(subCommand)) {
-                            return conn.sendMessage(m.chat, { text: `⚠️ La letra *${subCommand}* ya ha sido intentada.` }, { quoted: m });
-                        }
+    const drawLegR = () => {
+        ctx.beginPath();
+        ctx.moveTo(299, 260);
+        ctx.lineTo(328, 310);
+        ctx.stroke();
+    };
 
-                        juegoActual.usadas.push(subCommand);
+    if (intentos >= 1) drawHead();
+    if (intentos >= 2) drawBody();
+    if (intentos >= 3) drawArmL();
+    if (intentos >= 4) drawArmR();
+    if (intentos >= 5) drawLegL();
+    if (intentos >= 6) drawLegR();
 
-                        if (juegoActual.palabra.includes(subCommand)) {
-                            for (let i = 0; i < juegoActual.palabra.length; i++) {
-                                if (juegoActual.palabra[i] === subCommand) {
-                                    juegoActual.oculta[i] = subCommand;
-                                }
-                            }
+    ctx.font = '700 36px JetBrains Mono, Monospace';
+    ctx.textAlign = 'center';
 
-                            if (!juegoActual.oculta.includes('_')) {
-                                let victoriaMsg = `🎉 *¡FELICIDADES! ¡HAN GANADO!* 🎉\n\n` +
-                                                  `La palabra correcta era: *${juegoActual.palabra}*\n` +
-                                                  `👤 *Jugador victorioso:* @${m.sender.split('@')[0]}`;
+    const charSpacing = 35;
+    const totalWidth = oculta.length * charSpacing;
+    const startX = (W - totalWidth) / 2 + charSpacing / 2;
+    const yPos = 480;
 
-                                delete global.hangman[m.chat];
+    for (let i = 0; i < oculta.length; i++) {
+        let x = startX + (i * charSpacing);
+        let charToShow = oculta[i];
 
-                                return await conn.sendMessage(m.chat, { text: victoriaMsg, mentions: [m.sender] }, { quoted: m });
-                            }
+        if (charToShow !== '_') {
+            ctx.fillStyle = '#6bff95';
+            ctx.fillText(charToShow, x, yPos - 10);
+        }
 
-                            let aciertoMsg = `✅ ¡La letra *${subCommand}* es correcta!\n\n` +
-                                             `📌 *Palabra:* \`${juegoActual.oculta.join(' ')}\``;
+        ctx.fillStyle = '#3a3a5a';
+        ctx.fillRect(x - 12, yPos, 24, 4);
+    }
 
-                            return await conn.sendMessage(m.chat, { text: aciertoMsg }, { quoted: m });
+    return canvas.toBuffer('image/png');
+}
 
-                        } else {
-                            juegoActual.intentos += 1;
 
-                            if (juegoActual.intentos >= juegoActual.maxIntentos) {
-                                let derrotaMsg = `💀 *¡GAME OVER! HAN PERDIDO* 💀\n\n` +
-                                                 `${imagenesAhorcado[6]}\n\n` +
-                                                 `La palabra secreta era: *${juegoActual.palabra}*`;
 
-                                delete global.hangman[m.chat];
 
-                                return await conn.sendMessage(m.chat, { text: derrotaMsg }, { quoted: m });
-                            }
+export const hangmanCommand = {
+    category: 'game',
+    commands: {
+        ahorcado: {
+            name: 'ahorcado',
+            alias: ['hangman'],
+            async before(m, { conn }) {
+                global.hangmanGames = global.hangmanGames || {};
+                const chatGame = global.hangmanGames[m.chat];
+                
+                if (!chatGame || chatGame.gameOver || m.isBaileys || m.fromMe) return false;
 
-                            let falloMsg = `❌ La letra *${subCommand}* no está en la palabra.\n\n` +
-                                           `${imagenesAhorcado[juegoActual.intentos]}\n\n` +
-                                           `❤️ *Intentos restantes:* ${juegoActual.maxIntentos - juegoActual.intentos}`;
+                const quotedId = m.quoted?.id || m.msg?.contextInfo?.stanzaId;
+                if (!quotedId || quotedId !== chatGame.msgId) return false;
 
-                            return await conn.sendMessage(m.chat, { text: falloMsg }, { quoted: m });
-                        }
+                const letra = normalizeLetra((m.text || '').trim());
+                if (letra.length !== 1 || !/^[A-ZÑ]$/.test(letra)) return false;
 
-                    } catch (err) {
-                        await conn.sendMessage(m.chat, { text: `❌ Error en el ahorcado: ${err.message}` }, { quoted: m });
-                    }
+                const juego = chatGame.estadoJuego;
+
+                if (juego.usadasNorm.includes(letra)) {
+                    await m.react('⚠️');
+                    return true; 
                 }
+
+                juego.usadas.push(letra);
+                juego.usadasNorm.push(letra);
+
+                if (juego.palabraNorm.includes(letra)) {
+                    for (let i = 0; i < juego.palabra.length; i++) {
+                        if (juego.palabraNorm[i] === letra) {
+                            juego.oculta[i] = juego.palabra[i];
+                        }
+                    }
+                    if (!juego.oculta.includes('_')) {
+                        let imgVictoria = generateHangmanImage({ ...juego, estado: 'ganado' });
+                        let winMsg = `*¡VICTORIA! 🎉*\n\nLa palabra era: ${juego.palabra}\nGanador: @${m.sender.split('@')[0]}`;
+                        
+                        chatGame.gameOver = true;
+                        await m.react('✅');
+                        await conn.sendMessage(m.chat, { image: imgVictoria, caption: winMsg, mentions: [m.sender] }, { quoted: m });
+                        delete global.hangmanGames[m.chat];
+                        return true;
+                    }
+                    
+                    let imgAcierto = generateHangmanImage(juego);
+                    const aciertoMsg = await conn.sendMessage(m.chat, {
+                        image: imgAcierto,
+                        caption: `Correcto: ${letra}\nPalabra: ${juego.oculta.join(' ')}\nRestantes: ${juego.maxIntentos - juego.intentos}`
+                    }, { quoted: m });
+                    
+                    chatGame.msgId = aciertoMsg.key.id;
+                    await m.react('✅');
+
+                } else {
+                    juego.intentos += 1;
+                    if (juego.intentos >= juego.maxIntentos) {
+                        let imgDerrota = generateHangmanImage({ ...juego, estado: 'perdido' });
+                        let loseMsg = `*GAME OVER 💀*\nLa palabra era: ${juego.palabra}`;
+                        
+                        chatGame.gameOver = true;
+                        await m.react('❌');
+                        await conn.sendMessage(m.chat, { image: imgDerrota, caption: loseMsg }, { quoted: m });
+                        delete global.hangmanGames[m.chat];
+                        return true;
+                    }
+                    
+                    let imgFallo = generateHangmanImage(juego);
+                    const falloMsg = await conn.sendMessage(m.chat, {
+                        image: imgFallo,
+                        caption: `Fallo: ${letra} no está.\nVidas: ${juego.maxIntentos - juego.intentos}\nUsadas: ${juego.usadas.join(', ')}`
+                    }, { quoted: m });
+                    
+                    chatGame.msgId = falloMsg.key.id;
+                    await m.react('❌');
+                }
+
+                return true;
+            },
+            run: async (m, { conn, text, usedPrefix, command }) => {
+                global.hangmanGames = global.hangmanGames || {};
+                
+                if (global.hangmanGames[m.chat]) {
+                    return conn.sendMessage(m.chat, { 
+                        text: `*» ALERTA* : Ya hay un juego de ahorcado activo en este chat. Responde al mensaje anterior.` 
+                    }, { quoted: m });
+                }
+
+                const eleccion = palabras[Math.floor(Math.random() * palabras.length)];
+                const nuevoJuego = {
+                    palabraOriginal: eleccion.palabra,
+                    palabra: eleccion.palabra.toUpperCase(),
+                    palabraNorm: normalizePalabra(eleccion.palabra),
+                    pista: eleccion.pista,
+                    oculta: Array.from(eleccion.palabra).map(() => '_'),
+                    intentos: 0,
+                    maxIntentos: 6,
+                    usadas: [],
+                    usadasNorm: []
+                };
+
+                let imgInicio = generateHangmanImage(nuevoJuego);
+                const enviado = await conn.sendMessage(m.chat, {
+                    image: imgInicio,
+                    caption: `*SISTEMA DE AHORCADO «*\n\n` +
+                              `• *Pista* : ${nuevoJuego.pista}\n` +
+                              `• *Palabra* : ${nuevoJuego.oculta.join(' ')}\n\n` +
+                              `• *Vidas* : ${nuevoJuego.maxIntentos}\n\n` +
+                              `• Responde directamente a este mensaje con una letra para jugar.`
+                }, { quoted: m });
+
+                global.hangmanGames[m.chat] = { 
+                    msgId: enviado.key.id, 
+                    estadoJuego: nuevoJuego,
+                    gameOver: false
+                };
+                
+                return true;
             }
         }
     }
 };
-
-export default moduleData;

@@ -6,6 +6,7 @@ export const kissCommand = {
         kiss: {
             name: 'kiss',
             alias: ['beso', 'kiss'],
+            libre: true,
             run: async (m, ctx) => runReaction('kiss', m, ctx)
         }
     }

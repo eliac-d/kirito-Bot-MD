@@ -2,7 +2,7 @@ export const banUserModule = {
     category: 'owner',
     commands: {
         banuser: {
-            name: 'ban/unban',
+            name: 'ban',
             alias: ['banuser', 'unbanuser', 'unban', 'desbanear', 'listban', 'banlist'],
             run: async (m, { conn, text, isROwner, command }) => {
                 try {

@@ -47,6 +47,49 @@ export const bratCommand = {
                     await m.react('✖️');
                 }
             }
+        },
+        bratvid: {
+            name: 'bratvid',
+            alias: ['bv', 'bratvideo', 'brv'],
+            run: async (m, { conn, text }) => {
+                try {
+                    let txt = text ? text : (m.quoted && m.quoted.text ? m.quoted.text : null);
+                    if (!txt) return m.reply(`> *✎ Ingresa un texto.*`);
+
+                    await m.react('🕓');
+
+                    const endpoint = `https://skyzxu-brat.hf.space/brat-animated?text=${encodeURIComponent(txt)}`;
+                    const response = await axios.get(endpoint, { responseType: 'arraybuffer' });
+                    const buffer = Buffer.from(response.data, 'binary');
+
+                    const uint8Array = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+
+                    let workerResult = await dispatchMediaTask({
+                        type: 'convert_brat_or_mix',
+                        data: uint8Array,
+                        packname: "Brat Video",
+                        author: `Bot: ${name(conn)}`
+                    });
+
+                    if (!workerResult || !workerResult.buffer) {
+                        throw new Error("El subproceso Bratvid devolvió un contenido vacío.");
+                    }
+
+                    await conn.sendMessage(m.chat, { 
+                        sticker: workerResult.buffer,
+                        contextInfo: {
+                            forwardingScore: 1, 
+                            isForwarded: true,
+                            ...channelInfo
+                        }
+                    }, { quoted: m });
+                    await m.react('✅');
+
+                } catch (e) {
+                    console.error(e);
+                    await m.react('✖️');
+                }
+            }
         }
     }
 };

@@ -80,7 +80,7 @@ const generateStatsImage = async (latency) => {
 };
 
 export const pingCommand = {
-  category: 'system',
+  category: 'main',
   commands: {
     ping: {
       name: 'ping',

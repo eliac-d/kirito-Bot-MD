@@ -1,0 +1,151 @@
+name: Build and Release Kiriti-Bot-MD Bundle
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de release (opcional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-bundle
+  cancel-in-progress: true
+
+jobs:
+  build-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --omit=dev
+          else
+            npm install --omit=dev --no-audit --no-fund
+          fi
+
+      - name: Assemble bot source and node_modules
+        run: |
+          mkdir -p dist-bundle/bot
+          rsync -a \
+            --exclude='/.git' \
+            --exclude='/.github' \
+            --exclude='/dist-bundle' \
+            --exclude='/sessions' \
+            --exclude='/database_data' \
+            --exclude='/tmp' \
+            --exclude='/auth_info' \
+            ./ dist-bundle/bot/
+          rm -rf dist-bundle/bot/node_modules/.bin
+
+      - name: Add Android native canvas
+        run: |
+          CANVAS_VERSION="$(node -p "JSON.parse(require('fs').readFileSync('node_modules/@napi-rs/canvas/package.json')).version")"
+          TARGET="dist-bundle/bot/node_modules/@napi-rs/canvas-android-arm64"
+          rm -rf dist-bundle/bot/node_modules/@napi-rs/canvas-linux-*
+          mkdir -p "$TARGET" /tmp/canvas
+          npm pack "@napi-rs/canvas-android-arm64@${CANVAS_VERSION}" --pack-destination /tmp/canvas
+          tar -xzf /tmp/canvas/*.tgz -C "$TARGET" --strip-components=1
+
+      - name: Prepare Android Node runtime
+        run: |
+          cat <<'PY' > /tmp/fetch_node.py
+          import hashlib, pathlib, re, subprocess, urllib.request
+
+          BASE = "https://packages.termux.dev/apt/termux-main/"
+          index = urllib.request.urlopen(BASE + "dists/stable/main/binary-aarch64/Packages").read().decode()
+          packages = {}
+          for block in index.split("\n\n"):
+              fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line and not line.startswith(" "))
+              if "Package" in fields:
+                  packages[fields["Package"]] = fields
+
+          pending = ["nodejs-lts", "ca-certificates"]
+          done = set()
+          root = pathlib.Path("/tmp/termux")
+          root.mkdir(exist_ok=True)
+          while pending:
+              name = pending.pop()
+              if name in done:
+                  continue
+              done.add(name)
+              info = packages[name]
+              data = urllib.request.urlopen(BASE + info["Filename"]).read()
+              assert hashlib.sha256(data).hexdigest() == info["SHA256"], name
+              deb = pathlib.Path("/tmp") / (name + ".deb")
+              deb.write_bytes(data)
+              subprocess.run(["dpkg-deb", "-x", str(deb), str(root)], check=True)
+              print(name, info["Version"])
+              for dep in info.get("Depends", "").split(","):
+                  dep = re.sub(r"\(.*?\)", "", dep.split("|")[0]).strip()
+                  if dep:
+                      pending.append(dep)
+          PY
+          python3 /tmp/fetch_node.py
+
+          PREFIX="/tmp/termux/data/data/com.termux/files/usr"
+          OUT="dist-bundle/runtime"
+          mkdir -p "$OUT/bin" "$OUT/lib" "$OUT/etc/tls"
+          cp -L "$PREFIX/bin/node" "$OUT/bin/node"
+          for lib in "$PREFIX"/lib/*.so*; do
+            if [ -f "$lib" ]; then cp -L "$lib" "$OUT/lib/"; fi
+          done
+          cp -L "$PREFIX/etc/tls/cert.pem" "$OUT/etc/tls/cert.pem"
+          chmod +x "$OUT/bin/node"
+
+      - name: Create bundle archive and latest.json
+        run: |
+          TAG_NAME="${{ github.event.release.tag_name || inputs.tag }}"
+          if [ -z "$TAG_NAME" ]; then
+            TAG_NAME="v$(node -p "require('./package.json').version")-${{ github.run_number }}"
+          fi
+          VERSION="${TAG_NAME#v}"
+          BUNDLE_NAME="kiriti-bot-md-${TAG_NAME}-android-arm64.tar.gz"
+
+          tar --dereference --hard-dereference -czf "${BUNDLE_NAME}" -C dist-bundle runtime bot
+          SHA256=$(sha256sum "${BUNDLE_NAME}" | awk '{print $1}')
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/${BUNDLE_NAME}"
+
+          cat <<EOF > latest.json
+          {
+            "name": "Kiriti-Bot-MD",
+            "version": "${VERSION}",
+            "tag": "${TAG_NAME}",
+            "arch": "android-arm64",
+            "entry": "bot/index.js",
+            "nodeBinary": "runtime/bin/node",
+            "url": "${DOWNLOAD_URL}",
+            "sha256": "${SHA256}"
+          }
+          EOF
+
+          cat latest.json
+          echo "BUNDLE_NAME=${BUNDLE_NAME}" >> "$GITHUB_ENV"
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${TAG_NAME}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" "${BUNDLE_NAME}" latest.json --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "${TAG_NAME}" "${BUNDLE_NAME}" latest.json --latest --target "${{ github.sha }}" --repo "${{ github.repository }}" --title "Kiriti-Bot-MD ${TAG_NAME}" --notes "Compilación automática del sistema para Android arm64."
+          fi

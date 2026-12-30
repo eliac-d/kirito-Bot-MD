@@ -1,51 +1,45 @@
-import { exec } from 'child_process';
-import fs from 'fs';
-import { join } from 'path';
-import { tmpdir } from 'os';
+const API = 'https://deylin-eliac-dix.hf.space/api';
 
 export const tomp3Command = {
-    category: 'convert',
+    category: 'tools',
     commands: {
         tomp3: {
             name: 'tomp3',
-            alias: ['toaudio', 'tomp3_2'],
+            alias: ['toaudio'],
             run: async (m, { conn }) => {
                 try {
-                    let q = m.quoted ? m.quoted : m;
-                    let mime = (q.msg || q).mimetype || '';
+                    const q = m.quoted ? m.quoted : m;
+                    const mime = (q.msg || q).mimetype || '';
 
                     if (!/video/.test(mime)) return m.reply('> ✎ Responde a un *video*.');
 
                     await m.react('🕓');
 
-                    let buffer = await q.download();
+                    const buffer = await q.download();
                     if (!buffer) return m.reply('> ⚔ Error al obtener buffer.');
 
-                    const tempVideo = join(tmpdir(), `v_${Date.now()}.mp4`);
-                    const tempAudio = join(tmpdir(), `a_${Date.now()}.mp3`);
+                    const form = new FormData();
+                    form.append('file', new Blob([buffer], { type: mime }), 'video.mp4');
 
-                    fs.writeFileSync(tempVideo, buffer);
-
-                    exec(`ffmpeg -i ${tempVideo} -vn -acodec libmp3lame -ab 128k ${tempAudio}`, async (err) => {
-                        if (fs.existsSync(tempVideo)) fs.unlinkSync(tempVideo);
-
-                        if (err) {
-                            await m.react('✖️');
-                            return m.reply('> ⚔ Error en conversión.');
-                        }
-
-                        const audioBuffer = fs.readFileSync(tempAudio);
-
-                        await conn.sendMessage(m.chat, { 
-                            audio: audioBuffer, 
-                            mimetype: 'audio/mpeg'
-                        }, { quoted: m });
-
-                        await m.react('✅');
-
-                        if (fs.existsSync(tempAudio)) fs.unlinkSync(tempAudio);
+                    const res = await fetch(`${API}/video-to-mp3`, {
+                        method: 'POST',
+                        body: form,
+                        signal: AbortSignal.timeout(120000)
                     });
 
+                    if (!res.ok) {
+                        const detalle = await res.text();
+                        throw new Error(`API ${res.status}: ${detalle.slice(0, 200)}`);
+                    }
+
+                    const audio = Buffer.from(await res.arrayBuffer());
+
+                    await conn.sendMessage(m.chat, {
+                        audio,
+                        mimetype: 'audio/mpeg'
+                    }, { quoted: m });
+
+                    await m.react('✅');
                 } catch (e) {
                     await m.react('✖️');
                     m.reply(`> ⚔ Error: ${e.message}`);

@@ -1,4 +1,5 @@
 import fetch from 'node-fetch'
+import { DAILY_LIMIT_MESSAGE, assertNoLimit, isLimitError } from '../../src/utils/dixLimit.js';
 
 export const facebookDownloadModule = {
     category: 'descargas',
@@ -6,7 +7,7 @@ export const facebookDownloadModule = {
         facebook: {
             name: 'facebook',
             alias: ['fb', 'fbdl'],
-            run: async (m, { conn, args, usedPrefix, command }) => {
+            run: async (m, { conn, args }) => {
                 if (!args[0]) return m.reply(`*⍰ Ingresa un enlace de Facebook...*`)
 
                 const regexFacebook = /^(https?:\/\/)?(www\.)?(facebook\.com|fb\.watch|fb\.gg)\/[^\s]+$/i
@@ -15,22 +16,27 @@ export const facebookDownloadModule = {
                 try {
                     if (m.react) await m.react("⏳")
 
-                    const response = await fetch(`https://dix.lat/v1/facebook?url=${encodeURIComponent(args[0])}`)
+                    const response = await fetch(`https://dixhub.one/v1/facebook?url=${encodeURIComponent(args[0])}`, {
+                        headers: {
+                            'x-api-key': apikey,
+                            'Accept': 'application/json'
+                        }
+                    })
 
-                    const json = await response.json()
+                    const json = assertNoLimit(await response.json())
 
-                    if (!json.success || !json.data || !Array.isArray(json.data.data) || json.data.data.length === 0) {
+                    if (!json.success || !json.data || !json.data.data || !Array.isArray(json.data.data) || json.data.data.length === 0) {
                         throw new Error("No data found")
                     }
 
-                    const directMedia = json.data.data.find(item => !item.shouldRender && item.url)
+                    const directMedia = json.data.data.find(item => !item.shouldRender && item.url) || json.data.data[0]
 
-                    if (!directMedia) {
+                    if (!directMedia || !directMedia.url) {
                         throw new Error("No direct download link available")
                     }
 
                     const videoUrl = directMedia.url
-                    const quality = directMedia.resolution || "SD"
+                    const quality = directMedia.resolution || "HD"
 
                     const caption = `\t\t\t 𝗙𝗔𝗖𝗘𝗕𝗢𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥\n\n> ღ *Título:* Video de Facebook\n> ✰ *Calidad:* ${quality}\n> ✎ *Enlace:* ${args[0]}\n\n`
 
@@ -62,9 +68,10 @@ export const facebookDownloadModule = {
                     if (m.react) await m.react("✅")
 
                 } catch (e) {
-                    console.error(e)
                     if (m.react) await m.react("❌")
-                    m.reply("卍 Error al procesar Facebook. El video podría ser privado o el enlace ha expirado.\n\nUsa el comando *#report* para reportar este error.")
+                    if (isLimitError(e)) return m.reply(DAILY_LIMIT_MESSAGE)
+                    console.error(e)
+                    m.reply(`⍰ No se pudo descargar el contenido.\n\n> Posiblemente es privado o la URL no sea de un video de Facebook.\n> Por favor intenta de nuevo o intenta con otro link.`)
                 }
             }
         }

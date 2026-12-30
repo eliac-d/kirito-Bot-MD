@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import * as pix from 'pixcore';
 
 export const reduceCommand = {
     category: 'tools',
@@ -31,17 +31,14 @@ export const reduceCommand = {
                     let media = await m.quoted.download();
                     if (!media) return conn.sendMessage(m.chat, { text: '> ⚠️ *No se pudo descargar el archivo.*' }, { quoted: m });
 
-                    
-                    const buffer = await sharp(media)
-                        .resize(width, height, {
-                            fit: 'fill' 
-                        })
-                        .toFormat('jpeg')
+                    const buffer = await (await pix.read(media))
+                        .resize(width, height, { fit: 'fill' })
+                        .jpeg()
                         .toBuffer();
 
-                    await conn.sendMessage(m.chat, { 
-                        image: buffer, 
-                        caption: `> ⌬ *Imagen procesada a ${width}x${height}*` 
+                    await conn.sendMessage(m.chat, {
+                        image: buffer,
+                        caption: `> ⌬ *Imagen procesada a ${width}x${height}*`
                     }, { quoted: m });
                 } catch (e) {
                     console.error(e);

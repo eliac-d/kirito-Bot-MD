@@ -34,7 +34,7 @@ export const lensCommand = {
                         const blob = new Blob([buffer], { type: mime });
                         formData.append('file', blob, fileName);
 
-                        const uploadRes = await fetch('https://cdn.dix.lat/upload/tmp?ttl=3600', {
+                        const uploadRes = await fetch('https://cdn.dixhub.one/upload/tmp?ttl=3600', {
                             method: 'POST',
                             body: formData,
                             headers: { 'User-Agent': 'Drive-Client-Temp' }
@@ -55,7 +55,7 @@ export const lensCommand = {
                         return m.reply("> ⚔ Debes proporcionar una URL válida que empiece por http:// o https://");
                     }
 
-                    const apiUrl = `https://dix.lat/v1/lens?url=${encodeURIComponent(imageUrl)}`;
+                    const apiUrl = `https://dixhub.one/v1/lens?url=${encodeURIComponent(imageUrl)}&apikey=${apikey}`;
 
                     const response = await fetch(apiUrl, {
                         method: 'GET',
