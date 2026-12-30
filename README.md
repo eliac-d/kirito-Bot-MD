@@ -8,7 +8,7 @@
 
 Stickers, descargas, inteligencia artificial, administración de grupos y juegos.
 
-<a href="https://github.com/eliac-d/dix-bot/releases/latest"><img src="https://img.shields.io/badge/DESCARGAR_APK-Android-16a34a?style=for-the-badge&logo=android&logoColor=white" alt="Descargar APK"></a>
+<a href="https://github.com/eliac-d/botapp/releases/latest"><img src="https://img.shields.io/badge/DESCARGAR_APK-Android-16a34a?style=for-the-badge&logo=android&logoColor=white" alt="Descargar APK"></a>
 <a href="#instalación-con-termux"><img src="https://img.shields.io/badge/INSTALAR-con_Termux-334155?style=for-the-badge&logo=gnubash&logoColor=white" alt="Instalar con Termux"></a>
 
 [Funciones](#funciones) · [Instalación](#elige-cómo-instalarlo) · [Comandos](#comandos) · [Ayuda](#solución-de-problemas)
